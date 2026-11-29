@@ -8,3 +8,4 @@ A record is never edited after it is accepted; a later record supersedes it inst
 | 0001 | Reminder notifications | accepted |
 | 0002 | Webcam capture | accepted |
 | 0003 | Open at login | accepted |
+| 0004 | Camera timer | accepted |

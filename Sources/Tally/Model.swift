@@ -39,6 +39,18 @@ struct Reminder: Identifiable, Codable {
     var timeText: String { String(format: "%02d:%02d", minutes / 60, minutes % 60) }
 }
 
+/// Self-timer for the camera shutter. Raw value = seconds.
+enum CameraTimer: Int, CaseIterable {
+    case off = 0, s3 = 3, s5 = 5, s10 = 10
+
+    static let `default`: CameraTimer = .s3
+    var seconds: Int { rawValue }
+    var label: String { self == .off ? "Off" : "\(rawValue) s" }
+
+    /// Saved files hold plain seconds. A missing or unknown value gives the default and never breaks loading.
+    init(saved seconds: Int?) { self = seconds.flatMap(CameraTimer.init(rawValue:)) ?? .default }
+}
+
 /// The whole saved state: one challenge at a time.
 struct TallyData: Codable {
     var schemaVersion = 1
@@ -47,6 +59,17 @@ struct TallyData: Codable {
     var customHabits: [Habit]
     var reminders: [Reminder]
     var logs: [String: DayLog] = [:]   // "yyyy-MM-dd" -> log
+    /// Camera timer in seconds. Optional: old files have no key. Lenient: a bad value must not fail the whole decode.
+    var cameraTimer: LenientInt? = nil
+}
+
+/// An `Int` that decodes to `nil` instead of throwing when the saved value is not a whole number.
+/// Use it for settings where a bad value should fall back to a default, never lose the file.
+struct LenientInt: Codable, Equatable {
+    var value: Int?
+    init(_ value: Int?) { self.value = value }
+    init(from decoder: Decoder) throws { value = try? decoder.singleValueContainer().decode(Int.self) }
+    func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(value) }
 }
 
 extension Habit {

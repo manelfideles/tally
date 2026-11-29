@@ -51,6 +51,8 @@ The **"N days to finish logging"** link takes you to the first open day. Your st
 ### Take the progress photo
 
 Click the camera button on the photo habit. Tally shows a live, mirrored preview. Click **Take**, then **Use photo** or **Retake**.
+Pick a timer under the preview: **Off**, **3 s**, **5 s** or **10 s**. The default is 3 s, and Tally remembers your choice. After you click **Take**, a countdown runs and the photo happens at 0.
+Click **Cancel timer** (or **Cancel**, or press Esc) to stop it. No photo is saved. After **Retake**, click **Take** again to start a new countdown.
 The camera turns off when you close the preview or the popover. To use a file instead, click the upload button.
 
 <p align="center"><img src="docs/screenshots/camera.png" alt="Taking the progress photo" width="600"></p>
@@ -107,7 +109,7 @@ make run           # or: run from source in debug mode
 | Command | What it does |
 |---|---|
 | `make app` | Builds `build/Tally.app` |
-| `make selftest` | Checks save and load, photos, habit edits, start over, reminder planning, camera flow, login states, and that Setup never needs to scroll |
+| `make selftest` | Checks save and load, photos, habit edits, start over, reminder planning, camera flow and timer, login states, and that Setup never needs to scroll |
 | `make screenshots` | Renders the images in `docs/screenshots/` from sample data |
 
 To keep your real data safe while you test, run with `TALLY_DATA_DIR=/some/folder make run`.
@@ -120,7 +122,7 @@ Sources/Tally/
 ├── Storage.swift      local JSON + photo files
 ├── Store.swift        app state, streaks, logging, autosave
 ├── Notifications.swift  reminder planning and macOS alerts
-├── Camera.swift       webcam session, mirrored crop
+├── Camera.swift       webcam session, mirrored crop, self-timer countdown
 ├── LoginItem.swift    open at login (SMAppService)
 ├── Theme.swift        the "Graphite" colours, light and dark
 ├── Views/             tracker, setup, shared components

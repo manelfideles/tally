@@ -36,21 +36,39 @@ func mirroredCrop(_ image: CGImage, aspect: CGFloat) -> CGImage? {
     return ctx.makeImage()
 }
 
+/// Pure countdown for the self-timer. No timers, no hardware: the controller calls `tick()` once per second.
+struct Countdown: Equatable {
+    private(set) var remaining: Int
+
+    init(seconds: Int) { remaining = max(0, seconds) }
+
+    /// Counts down one second. Returns `true` exactly once, on the tick that reaches 0.
+    mutating func tick() -> Bool {
+        guard remaining > 0 else { return false }
+        remaining -= 1
+        return remaining == 0
+    }
+}
+
 // MARK: - Live capture
 
 enum CameraPhase: Equatable { case requesting, live, captured, unbundled, denied, noDevice, failed }
 
 /// Owns the capture session. Threading: `session` is touched only on `queue` (serial); `phase` and `captured`
-/// are written only on main; `wanted` is main-confined; `configured` and `wantsSnapshot` are queue-confined.
+/// are written only on main; `wanted`, `countdown` and the countdown timer are main-confined; `configured` and `wantsSnapshot` are queue-confined.
 /// Not `@MainActor`: the AV delegate protocol is non-isolated.
 final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     @Published var phase: CameraPhase = .requesting
     @Published var captured: NSImage?
+    /// Seconds left on the self-timer. `nil` when no countdown runs.
+    @Published var countdown: Int?
 
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "tally.camera.session")
     private let ciContext = CIContext()
     private var wanted = false            // main
+    private var countdownState: Countdown? // main
+    private var countdownTimer: Timer?    // main
     private var configured = false        // queue
     private var wantsSnapshot = false     // queue
     private var errorObserver: NSObjectProtocol?
@@ -97,17 +115,50 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
     /// Idempotent. Call on main when the overlay closes or the popover disappears.
     func stop() {
         wanted = false
+        cancelCountdown()
         let s = session
         queue.async { self.wantsSnapshot = false; if s.isRunning { s.stopRunning() } }
     }
 
     func take() {
-        guard phase == .live else { return }
+        // `wanted` closes a race: a late take() after stop() would leave `wantsSnapshot` set for the next session.
+        guard wanted, phase == .live else { return }
         queue.async { self.wantsSnapshot = true }
+    }
+
+    /// For the selftest: whether a snapshot is waiting for the next frame. Blocks until the queue is idle.
+    var snapshotRequested: Bool { queue.sync { wantsSnapshot } }
+
+    /// Starts the self-timer, then takes the photo at 0. `seconds <= 0` takes the photo now. Call on main.
+    func take(after seconds: Int) {
+        guard phase == .live, countdownState == nil else { return }
+        guard seconds > 0 else { take(); return }
+        countdownState = Countdown(seconds: seconds)
+        countdown = seconds
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tickCountdown() }
+        RunLoop.main.add(t, forMode: .common)
+        countdownTimer = t
+    }
+
+    /// Idempotent. Stops a running countdown. No photo is taken.
+    func cancelCountdown() {
+        countdownTimer?.invalidate()
+        countdownTimer = nil
+        countdownState = nil
+        countdown = nil
+    }
+
+    /// One second passed. Internal so the selftest can drive it without waiting.
+    func tickCountdown() {
+        guard wanted, phase == .live, var state = countdownState else { cancelCountdown(); return }
+        let fire = state.tick()
+        countdownState = state
+        if fire { cancelCountdown(); take() } else { countdown = state.remaining }
     }
 
     func retake() {
         guard wanted else { return }
+        cancelCountdown()
         captured = nil
         phase = .requesting
         startSession()

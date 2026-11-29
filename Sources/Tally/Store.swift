@@ -31,6 +31,7 @@ final class Store: ObservableObject {
     @Published var customHabits: [Habit]
     @Published var reminders: [Reminder]
     @Published var logs: [String: DayLog]
+    @Published var cameraTimer: CameraTimer
 
     // UI only
     @Published var selectedDay: Int = 1
@@ -57,6 +58,7 @@ final class Store: ObservableObject {
         customHabits = saved?.customHabits ?? Habit.customStarter
         reminders = saved?.reminders ?? Reminder.defaults
         logs = saved?.logs ?? [:]
+        cameraTimer = CameraTimer(saved: saved?.cameraTimer?.value)
         selectedDay = today
         if storage != nil {
             autosave = objectWillChange
@@ -70,7 +72,7 @@ final class Store: ObservableObject {
         // Today's log always records the habits that apply today.
         let k = key(today)
         if logs[k] != nil && logs[k]?.habits != habits { logs[k]?.habits = habits }
-        storage.save(TallyData(preset: preset, startDate: startDate, customHabits: customHabits, reminders: reminders, logs: logs))
+        storage.save(TallyData(preset: preset, startDate: startDate, customHabits: customHabits, reminders: reminders, logs: logs, cameraTimer: LenientInt(cameraTimer.rawValue)))
     }
 
     // MARK: days

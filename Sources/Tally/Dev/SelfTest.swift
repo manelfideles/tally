@@ -243,6 +243,96 @@ enum SelfTest {
         check(CameraGate.gate(bundled: true, status: .notDetermined, hasDevice: true) == .ask
               && CameraGate.gate(bundled: true, status: .authorized, hasDevice: true) == .go, "first run asks, then goes")
 
+        // 8. Camera timer: default, persistence, bad values, countdown (no hardware).
+        let tdir = dir.appendingPathComponent("timer")
+        let t1 = Store(storage: Storage(dir: tdir))
+        check(t1.cameraTimer == .s3 && CameraTimer.default == .s3, "camera timer defaults to 3 s")
+        check(CameraTimer.allCases.map(\.label) == ["Off", "3 s", "5 s", "10 s"], "camera timer offers Off, 3, 5 and 10 s")
+        t1.cameraTimer = .s10
+        t1.save()
+        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s10, "camera timer choice survives a restart")
+        t1.cameraTimer = .off
+        t1.save()
+        check(Store(storage: Storage(dir: tdir)).cameraTimer == .off, "camera timer Off survives a restart")
+        t1.cameraTimer = .s5
+        t1.requestStartOver(); t1.confirm(); t1.save()
+        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s5, "start over keeps the camera timer")
+        func rewrite(_ edit: (inout [String: Any]) -> Void) {
+            let url = Storage(dir: tdir).dataURL
+            var obj = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any] ?? [:]
+            edit(&obj)
+            try? JSONSerialization.data(withJSONObject: obj).write(to: url)
+        }
+        rewrite { $0.removeValue(forKey: "cameraTimer") }
+        let old = Store(storage: Storage(dir: tdir))
+        check(old.cameraTimer == .s3 && old.preset == .hard75, "old data.json without the key loads with a 3 s timer")
+        rewrite { $0["cameraTimer"] = 7 }
+        let bad = Store(storage: Storage(dir: tdir))
+        check(bad.cameraTimer == .s3 && bad.preset == .hard75 && bad.today == 1, "unknown camera timer value falls back to 3 s and the file still loads")
+        rewrite { $0["cameraTimer"] = "soon" }
+        rewrite { $0["cameraTimer"] = 3.5 }
+        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s3, "a fractional camera timer value falls back to 3 s")
+        rewrite { $0["cameraTimer"] = "soon" }
+        let junk = Store(storage: Storage(dir: tdir))
+        check(junk.cameraTimer == .s3 && junk.preset == .hard75 && junk.today == 1, "a non-number camera timer value falls back to 3 s and the file still loads")
+        rewrite { $0["cameraTimer"] = NSNull() }
+        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s3, "a null camera timer value falls back to 3 s")
+        var cd = Countdown(seconds: 3)
+        let fires = [cd.tick(), cd.tick(), cd.tick(), cd.tick()]
+        check(fires == [false, false, true, false] && cd.remaining == 0, "countdown fires once at 0, never early, never twice")
+        var zero = Countdown(seconds: 0)
+        check(!zero.tick() && zero.remaining == 0 && Countdown(seconds: -4).remaining == 0, "countdown of 0 or less never fires")
+        let cam = CameraController()
+        cam.take(after: 3)
+        check(cam.countdown == nil, "take(after:) does nothing when the camera is not live")
+        cam.start()   // unbundled: the gate stops before any capture API, so no hardware is touched
+        check(cam.phase == .unbundled, "(setup) controller starts without touching the camera")
+        cam.take(after: 3)
+        check(cam.countdown == nil, "take(after:) does nothing in a phase that is not live")
+        cam.phase = .live
+        cam.take(after: 3)
+        check(cam.countdown == 3, "take(after:) starts the countdown at the chosen seconds")
+        cam.take(after: 10)
+        check(cam.countdown == 3, "a second Take during a countdown does not restart it")
+        cam.tickCountdown()
+        check(cam.countdown == 2 && !cam.snapshotRequested, "countdown shows 2 and takes no photo early")
+        cam.cancelCountdown()
+        check(cam.countdown == nil && !cam.snapshotRequested, "Cancel timer stops the countdown and takes no photo")
+        cam.cancelCountdown()
+        check(cam.countdown == nil, "cancelling twice is safe")
+        cam.take(after: 2)
+        cam.tickCountdown(); cam.tickCountdown()
+        check(cam.countdown == nil && cam.snapshotRequested, "the photo is taken when the countdown reaches 0")
+        cam.tickCountdown()
+        check(cam.countdown == nil, "a stray tick after the photo does nothing")
+        cam.stop(); cam.start(); cam.phase = .live
+        cam.take(after: 3)
+        cam.stop()
+        check(cam.countdown == nil && !cam.snapshotRequested, "stop (Cancel, Esc, popover close) cancels the countdown, no photo")
+        cam.tickCountdown()
+        check(cam.countdown == nil && !cam.snapshotRequested, "a late tick after stop takes no photo")
+        cam.take()
+        check(!cam.snapshotRequested, "take() after stop leaves no snapshot request behind")
+        cam.start(); cam.phase = .live
+        cam.take(after: 3)
+        cam.phase = .captured
+        cam.tickCountdown()
+        check(cam.countdown == nil && !cam.snapshotRequested, "countdown ends if the camera leaves the live phase")
+        cam.start(); cam.phase = .live
+        cam.take(after: 0)
+        check(cam.countdown == nil && cam.snapshotRequested, "timer Off takes the photo at once")
+        cam.stop()
+
+        // Camera card layout: same height with and without a countdown.
+        func cardHeight(_ countdown: Int?, _ scheme: ColorScheme) -> Int {
+            let r = ImageRenderer(content: CameraView(habitID: Habit.hard75[5].id, theme: .graphite(scheme), staticCountdown: countdown)
+                .environmentObject(Store(storage: nil)).environment(\.staticRender, true).environment(\.colorScheme, scheme))
+            r.scale = 1
+            return r.cgImage?.height ?? 0
+        }
+        let heights = [ColorScheme.light, .dark].flatMap { sc in [nil, 3, 10].map { cardHeight($0, sc) } }
+        check(heights.allSatisfy { $0 > 0 } && Set(heights).count == 1, "camera card keeps its height with the countdown on or off (\(heights.first ?? 0) pt)")
+
         print(ok ? "selftest passed" : "selftest FAILED")
         return ok
     }
