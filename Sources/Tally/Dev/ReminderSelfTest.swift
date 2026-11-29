@@ -1,6 +1,7 @@
 // DEV TOOL — selftest checks for reminders: the planner, the store plan, alert status, setup layout.
 import AppKit
 import SwiftUI
+import UserNotifications   // value types only; the center itself is never named here
 
 /// A fake notification center. It never returns `.unknown` or `.unbundled` (a synchronous fake that did
 /// would recurse forever through the "status unknown, read it first" rule, as the real contract forbids it).
@@ -324,6 +325,18 @@ enum ReminderSelfTest {
             remember()
             h.alerts.settle()
             check(unchanged(), "reminder scheduler: force is consumed by one settle")
+        }
+        do {   // request mapping (pure: builds a request without the center, so it runs unbundled) and the unbundled no-op
+            let n = pn("A", hour: 7)
+            let req = SystemNotificationService.makeRequest(n)
+            check(req.identifier == n.id && req.content.title == n.title && req.content.body == n.body,
+                  "reminder request: identifier, title and body come from the plan item")
+            check(req.content.sound == .default, "reminder request: default sound")
+            let trigger = req.trigger as? UNCalendarNotificationTrigger
+            check(trigger != nil && trigger?.repeats == false && trigger?.dateComponents == n.components,
+                  "reminder request: non-repeating calendar trigger with the plan's date components")
+            u.refreshAlertStatus()
+            check(u.alertStatus == .unbundled, "reminder pipeline: refreshAlertStatus is a no-op unbundled")
         }
     }
 }
