@@ -1,6 +1,6 @@
 // PROTOTYPE — renders each variant to PNG for quick review:
 //   variant-X.png        light + dark side by side, under a fake menu bar
-//   variant-X-extra.png  celebration frame + setup panel (+ Journey tab for E)
+//   variant-X-extra.png  celebration frame (dark) + Setup in Custom (light) + Setup in 75 Hard (dark)
 import SwiftUI
 import AppKit
 
@@ -19,17 +19,15 @@ enum Snapshot {
             let done = Store(variant: v)
             for i in done.hardHabits.indices { done.hardHabits[i].progress = done.hardHabits[i].goal }
             done.capturePhoto(done.hardHabits.last!.id)
-            done.celebrateAt = nil   // the frozen frame below replaces the live overlay
-            let setup = Store(variant: v); setup.preset = .custom; setup.showSetup = true
+            done.celebrateAt = nil
+            done.frozenCelebration = 0.55
+            let custom = Store(variant: v); custom.preset = .custom; custom.showSetup = true
+            let hard = Store(variant: v); hard.showSetup = true
 
             write(HStack(alignment: .top, spacing: 0) {
-                Mock(scheme: .dark) { Celebrating() }.environmentObject(done)
-                if v == "E" {
-                    Mock(scheme: .light) { VariantE(tab: 1) }.environmentObject(s)
-                    Mock(scheme: .dark) { VariantE(tab: 2) }.environmentObject(setup)
-                } else {
-                    Mock(scheme: .light) { CurrentVariant() }.environmentObject(setup)
-                }
+                Mock(scheme: .dark) { CurrentVariant() }.environmentObject(done)
+                Mock(scheme: .light) { CurrentVariant() }.environmentObject(custom)
+                Mock(scheme: .dark) { CurrentVariant() }.environmentObject(hard)
             }, "\(dir)/variant-\(v)-extra.png")
         }
     }
@@ -40,15 +38,6 @@ enum Snapshot {
         guard let cg = r.cgImage, let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return }
         try? png.write(to: URL(fileURLWithPath: path))
         print("wrote \(path)")
-    }
-}
-
-/// The variant, frozen mid-confetti (the live app animates it).
-private struct Celebrating: View {
-    @EnvironmentObject var store: Store
-    var body: some View {
-        CurrentVariant()
-            .overlay { Celebration(start: .now, frozenAt: 0.55, theme: Theme(bg: .black, card: rgb(0x1C1C1E), text: .white, muted: rgb(0x8E8E93), accent: .green, onAccent: .black)) }
     }
 }
 

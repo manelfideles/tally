@@ -39,6 +39,24 @@ light + dark following the system, mood on a smiley scale.
 
 Prototype stubs: data is in memory; the webcam button inserts a placeholder (upload is real).
 
+## Round 2 verdict (D/E/F, deleted — see git history)
+
+- **All:** Setup must show everything with no scrolling; bigger, easier controls that match each design. No habit icons. Presets in a dropdown (room for more presets).
+- **D — keep:** everything in one view. **Drop:** neon look (too childish).
+- **E — keep:** dots coloured by mood ("hard things even when you're not in the mood"); each item fills with today's progress. **Drop:** tabs (too many clicks); big orange "done" tiles read as toggles.
+- **F — winner layout:** overall progress and today side by side.
+
+## Round 3 — G/H/I (all two-pane, from F)
+
+| Key | Name | Look | Row progress | Left pane | Mood |
+|-----|------|------|--------------|-----------|------|
+| G | Graphite | Neutral stone/graphite, calm green | Row background fills | Streak, mood dots, down/to go, "rough days still done", dates, reminders | Faces at the bottom |
+| H | Paper | Warm, serif, earthy | Hairline under each row fills | Big "days down", mood dots + legend, streak, dates | Asked first, at the top |
+| I | Mono | Black/white SF Rounded, colour only for mood | Card fills; done = solid check badge | Square mood heatmap + 2×2 stat tiles, next reminder | Faces in a capsule track |
+
+Setup (shared, themed): two panes with no scrolling. Program dropdown, start date ±1 day, reminders ±15 min + label,
+habits with type dropdown, goal ±step, unit dropdown (SI), step dropdown.
+
 ## Verdict
 
 _TBD. Record which variant won (or which parts to combine) and why. Then delete `Sources/Hard75/Prototype/` and rebuild the winner properly._
