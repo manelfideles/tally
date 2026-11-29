@@ -1,7 +1,6 @@
 import Foundation
 import AppKit
 import Combine
-import UserNotifications
 
 /// One alert the app wants the system to show.
 struct PlannedNotification: Equatable {
@@ -75,23 +74,38 @@ enum AlertStatus: Equatable { case unknown, unbundled, notDetermined, authorized
 extension AlertStatus {
     /// A binary without a bundle id (`make run`) can not use the notification center.
     static func initial(bundleIdentifier: String?) -> AlertStatus { bundleIdentifier == nil ? .unbundled : .unknown }
-
-    static func from(_ s: UNAuthorizationStatus) -> AlertStatus {
-        switch s {
-        case .authorized, .provisional: return .authorized
-        case .denied: return .denied
-        case .notDetermined: return .notDetermined
-        default: return .notDetermined
-        }
-    }
 }
 
-/// The only place that calls `UNUserNotificationCenter`. Every entry point checks `isBundled` first:
-/// the center raises an exception in an unbundled binary (`make run`).
+/// The seam under the scheduler: what it needs from the system notification center, and nothing more.
+/// It names no `UserNotifications` type. Every completion runs on the MAIN thread (the adapter hops there).
+/// The real adapter is `SystemNotificationService`; the self-test uses a fake.
+protocol NotificationService {
+    /// Reads the permission. Contract: it only yields .notDetermined, .authorized or .denied.
+    /// Never .unknown or .unbundled.
+    func authorizationStatus(_ completion: @escaping (AlertStatus) -> Void)
+
+    /// Shows the system permission prompt (alert + sound). `completion` runs after the user answered.
+    /// It carries nothing: the caller re-reads the status.
+    func requestAuthorization(_ completion: @escaping () -> Void)
+
+    /// Identifiers of ALL pending requests (any prefix).
+    func pendingIdentifiers(_ completion: @escaping ([String]) -> Void)
+
+    /// Removes pending requests by id. Synchronous. Called even with `[]`.
+    func removePending(identifiers: [String])
+
+    /// Schedules one plan item: title, body, default sound, non-repeating calendar trigger.
+    /// Fire and forget: the adapter reports add errors.
+    func add(_ notification: PlannedNotification)
+}
+
+/// Decides when to ask for permission, when to clear pending alerts, when to skip an equal plan
+/// and which call wins. It talks to the system only through a `NotificationService`.
 final class ReminderAlerts {
     static var isBundled: Bool { Bundle.main.bundleIdentifier != nil }
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
 
+    private let service: NotificationService
     private weak var store: Store?
     private var cancellables = Set<AnyCancellable>()
     private var status: AlertStatus = .unknown
@@ -100,6 +114,8 @@ final class ReminderAlerts {
     private var generation = 0
     private var isRequesting = false
     private var didRequest = false
+
+    init(service: NotificationService) { self.service = service }
 
     /// Reads the permission, wires the triggers (changes, day change, time zone, app active) and runs a first pass.
     func start(store: Store) {
@@ -130,14 +146,11 @@ final class ReminderAlerts {
     /// Re-reads the system permission, then runs a pass.
     func refreshStatus() {
         guard Self.isBundled else { return }
-        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
-            let new = AlertStatus.from(settings.authorizationStatus)
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if new != self.status { self.status = new; self.lastScheduledPlan = nil }
-                if self.store?.alertStatus != new { self.store?.alertStatus = new }
-                self.pass(force: false)
-            }
+        service.authorizationStatus { [weak self] new in
+            guard let self else { return }
+            if new != self.status { self.status = new; self.lastScheduledPlan = nil }
+            if self.store?.alertStatus != new { self.store?.alertStatus = new }
+            self.pass(force: false)
         }
     }
 
@@ -169,11 +182,9 @@ final class ReminderAlerts {
         guard !isRequesting else { return }
         isRequesting = true
         didRequest = true
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] _, _ in
-            DispatchQueue.main.async {
-                self?.isRequesting = false
-                self?.refreshStatus()
-            }
+        service.requestAuthorization { [weak self] in
+            self?.isRequesting = false
+            self?.refreshStatus()
         }
     }
 
@@ -181,23 +192,11 @@ final class ReminderAlerts {
     private func reschedule(_ plan: [PlannedNotification]) {
         generation += 1
         let gen = generation
-        let center = UNUserNotificationCenter.current()
-        center.getPendingNotificationRequests { [weak self] pending in
-            let stale = pending.map(\.identifier).filter { $0.hasPrefix(ReminderPlanner.idPrefix) }
-            DispatchQueue.main.async {
-                guard let self, gen == self.generation else { return }
-                center.removePendingNotificationRequests(withIdentifiers: stale)
-                for n in plan {
-                    let content = UNMutableNotificationContent()
-                    content.title = n.title
-                    content.body = n.body
-                    content.sound = .default
-                    let trigger = UNCalendarNotificationTrigger(dateMatching: n.components, repeats: false)
-                    center.add(UNNotificationRequest(identifier: n.id, content: content, trigger: trigger)) { error in
-                        if let error { print("tally: could not schedule \(n.id): \(error.localizedDescription)") }
-                    }
-                }
-            }
+        service.pendingIdentifiers { [weak self] ids in
+            guard let self, gen == self.generation else { return }
+            let stale = ids.filter { $0.hasPrefix(ReminderPlanner.idPrefix) }
+            self.service.removePending(identifiers: stale)
+            for n in plan { self.service.add(n) }
         }
     }
 }

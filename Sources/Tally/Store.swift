@@ -243,7 +243,7 @@ final class Store: ObservableObject {
     func startReminders() {
         guard alerts == nil else { return }
         guard ReminderAlerts.isBundled else { alertStatus = .unbundled; return }
-        let a = ReminderAlerts()
+        let a = ReminderAlerts(service: SystemNotificationService())
         alerts = a
         a.start(store: self)
     }
