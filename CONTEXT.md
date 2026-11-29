@@ -16,3 +16,5 @@ Words the code and the docs use. Architecture words (module, interface, seam, ad
 - **Camera timer** — Off, 3, 5 or 10 seconds before the camera takes the photo. Default 3 s.
 - **Bundled / unbundled** — running the installed `Tally.app` (bundled) or `make run` (unbundled). Native macOS features (notifications, camera, open at login) only work bundled, and must stay off safely when unbundled.
 - **Popover** — the window that hangs from the menu bar icon. **Setup** is its second screen.
+- **Clock** — where a Challenge gets "now". The app passes the real one; a test passes a fixed one.
+- **Capture source** — what the camera card takes pictures from: the real webcam, or a fake in tests.

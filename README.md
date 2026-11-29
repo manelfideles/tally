@@ -109,7 +109,7 @@ make run           # or: run from source in debug mode
 | Command | What it does |
 |---|---|
 | `make app` | Builds `build/Tally.app` |
-| `make selftest` | Checks save and load, photos, habit edits, start over, reminder planning, camera flow and timer, login states, and that Setup never needs to scroll |
+| `make selftest` | Runs every self-test suite: the 75-day rules, save and load, photos, habit edits, start over, reminder planning and scheduling, camera flow and timer, login states, and that Setup never needs to scroll. Run one suite with `swift run Tally --selftest <area>` (`camera`, `challenge`, `login`, `reminders`, `store`) |
 | `make screenshots` | Renders the images in `docs/screenshots/` from sample data |
 
 To keep your real data safe while you test, run with `TALLY_DATA_DIR=/some/folder make run`.
@@ -119,14 +119,19 @@ To keep your real data safe while you test, run with `TALLY_DATA_DIR=/some/folde
 ```
 Sources/Tally/
 ├── Model.swift        habits, day logs, reminders, presets
-├── Storage.swift      local JSON + photo files
-├── Store.swift        app state, streaks, logging, autosave
-├── Notifications.swift  reminder planning and macOS alerts
-├── Camera.swift       webcam session, mirrored crop, self-timer countdown
+├── Challenge.swift    the 75-day rules: today, streak, open days (pure, clock injected)
+├── Store.swift        app state for the views; delegates the rules to Challenge
+├── Persistence.swift  where data lives: the interface, plus the in-memory adapter
+├── Storage.swift      the disk adapter: local JSON + photo files
+├── PhotoLibrary.swift progress photos: cache, file names, compression
+├── Notifications.swift  reminder planning and the scheduler (no system calls)
+├── SystemNotifications.swift  the macOS notification center adapter
+├── Camera.swift       camera card state: phases, self-timer countdown, mirrored crop
+├── AVFoundationSource.swift  the webcam adapter
 ├── LoginItem.swift    open at login (SMAppService)
 ├── Theme.swift        the "Graphite" colours, light and dark
 ├── Views/             tracker, setup, shared components
-└── Dev/               self-test and screenshot tools
+└── Dev/               self-test suites (one per area) and screenshot tools
 assets/                app icon and logo
 docs/                  screenshots, design notes, ADRs (docs/adr/)
 ```
