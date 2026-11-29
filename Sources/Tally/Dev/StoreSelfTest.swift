@@ -174,6 +174,24 @@ enum StoreSelfTest {
             u.setPhoto(photoID, NSImage())
             check(shown(u) && photoName(u) != nil && m3.readPhoto(photoName(u) ?? "") == nil, "failed compression with a memory adapter: shown, named, not written")
         }
+
+        // 10. PhotoLibrary at its own interface.
+        do {
+            let id = Habit.hard75[5].id
+            let m = MemoryPersistence()
+            let lib = PhotoLibrary(m)
+            check(PhotoLibrary.fileName(dayKey: "2026-11-29", habit: id) == "2026-11-29_75000000.jpg", "photo file name scheme")
+            let name = lib.add(big, dayKey: "2026-11-29", habit: id)
+            check(name == "2026-11-29_75000000.jpg" && m.readPhoto(name) != nil, "add returns the file name and writes the bytes")
+            check(lib.image(named: name) != nil && lib.image(named: "nope.jpg") == nil, "image(named:) finds a stored photo and not a missing one")
+            lib.remove(name)
+            check(lib.image(named: name) == nil && m.readPhoto(name) == nil, "remove deletes from the cache and the adapter")
+            let n1 = lib.add(big, dayKey: "2026-11-29", habit: id), n2 = lib.add(big, dayKey: "2026-11-30", habit: id)
+            lib.removeAll()
+            check(lib.image(named: n1) == nil && lib.image(named: n2) == nil && m.readPhoto(n1) == nil && m.readPhoto(n2) == nil, "removeAll clears the cache and the adapter")
+            lib.preload(big, named: "sample-1.jpg")
+            check(lib.image(named: "sample-1.jpg") != nil && m.readPhoto("sample-1.jpg") == nil, "preload fills the cache and writes nothing")
+        }
     }
 
     private static func sha256(_ data: Data) -> String {

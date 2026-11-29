@@ -45,13 +45,14 @@ final class Store: ObservableObject {
 
     let totalDays = 75
     private let persistence: any Persistence
-    private var photoCache: [String: NSImage] = [:]
+    private let photos: PhotoLibrary
     private var autosave: AnyCancellable?
     private var alerts: ReminderAlerts?
 
     /// `MemoryPersistence` keeps everything in memory (snapshots, previews) and is never autosaved.
     init(persistence: any Persistence) {
         self.persistence = persistence
+        photos = PhotoLibrary(persistence)
         let saved = persistence.load()
         preset = saved?.preset ?? .hard75
         startDate = saved?.startDate ?? Calendar.current.startOfDay(for: .now)
@@ -98,7 +99,7 @@ final class Store: ObservableObject {
         let log = logs[key(day)]
         return habits(on: day).map { h in
             HabitEntry(habit: h, progress: log?.progress[h.id.uuidString] ?? 0,
-                       photo: log?.photos[h.id.uuidString].flatMap(photo(named:)))
+                       photo: log?.photos[h.id.uuidString].flatMap(photos.image(named:)))
         }
     }
     var entries: [HabitEntry] { entries(selectedDay) }
@@ -160,29 +161,13 @@ final class Store: ObservableObject {
     }
 
     func setPhoto(_ id: UUID, _ image: NSImage) {
-        let name = "\(key(selectedDay))_\(id.uuidString.prefix(8)).jpg"
-        if let c = compressedJPEG(image) {
-            persistence.writePhoto(c.data, name: name)
-            photoCache[name] = c.image
-        } else {
-            photoCache[name] = image
-        }
+        let name = photos.add(image, dayKey: key(selectedDay), habit: id)
         edit { $0.photos[id.uuidString] = name }
     }
 
     func clearPhoto(_ id: UUID) {
-        if let name = logs[key(selectedDay)]?.photos[id.uuidString] {
-            persistence.deletePhoto(name)
-            photoCache[name] = nil
-        }
+        if let name = logs[key(selectedDay)]?.photos[id.uuidString] { photos.remove(name) }
         edit { $0.photos[id.uuidString] = nil }
-    }
-
-    private func photo(named name: String) -> NSImage? {
-        if let img = photoCache[name] { return img }
-        let img = persistence.readPhoto(name)
-        photoCache[name] = img
-        return img
     }
 
     private func edit(_ f: (inout DayLog) -> Void) {
@@ -221,8 +206,7 @@ final class Store: ObservableObject {
 
     /// One challenge at a time: clears all logs and photos and starts day 1 today.
     private func startNewChallenge(_ p: Preset) {
-        persistence.deleteAllPhotos()
-        photoCache = [:]
+        photos.removeAll()
         logs = [:]
         preset = p
         startDate = Calendar.current.startOfDay(for: .now)
@@ -276,7 +260,7 @@ extension Store {
             for h in hard {
                 if h.kind == .photo {
                     let name = "sample-\(d).jpg"
-                    s.photoCache[name] = photo
+                    s.photos.preload(photo, named: name)
                     log.photos[h.id.uuidString] = name
                 } else {
                     log.progress[h.id.uuidString] = h.goal

@@ -60,20 +60,3 @@ struct DiskPersistence: Persistence {
         for f in (try? fm.contentsOfDirectory(at: photosDir, includingPropertiesForKeys: nil)) ?? [] { try? fm.removeItem(at: f) }
     }
 }
-
-/// Downscale so the long edge is at most `maxSide` px, then encode as JPEG.
-func compressedJPEG(_ image: NSImage, maxSide: CGFloat = 2048, quality: Double = 0.8) -> (data: Data, image: NSImage)? {
-    guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-    let w = CGFloat(cg.width), h = CGFloat(cg.height)
-    let scale = min(1, maxSide / max(w, h))
-    let size = CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())
-    guard let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
-                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-    ctx.setFillColor(.white)
-    ctx.fill(CGRect(origin: .zero, size: size))
-    ctx.interpolationQuality = .high
-    ctx.draw(cg, in: CGRect(origin: .zero, size: size))
-    guard let out = ctx.makeImage(),
-          let data = NSBitmapImageRep(cgImage: out).representation(using: .jpeg, properties: [.compressionFactor: quality]) else { return nil }
-    return (data, NSImage(cgImage: out, size: size))
-}
