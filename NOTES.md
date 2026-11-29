@@ -57,6 +57,17 @@ Prototype stubs: data is in memory; the webcam button inserts a placeholder (upl
 Setup (shared, themed): two panes with no scrolling. Program dropdown, start date ±1 day, reminders ±15 min + label,
 habits with type dropdown, goal ±step, unit dropdown (SI), step dropdown.
 
-## Verdict
+## Verdict — G "Graphite" won (round 3)
 
-_TBD. Record which variant won (or which parts to combine) and why. Then delete `Sources/Hard75/Prototype/` and rebuild the winner properly._
+Folded into the app on 2026-11-29. Prototype variants, switcher and round-specific code deleted (see git history).
+Final tweaks applied with the winner:
+
+- Day grid uses squircles (from I).
+- **No reset on a miss.** Each day has its own log. A past day with something not logged stays open
+  (faint mood tint, dashed orange edge) until you fix it. Tap a square, use ‹ ›, or press ←/→ to open any past day and edit it.
+  "N days to finish logging" jumps to the first open day. The streak counts consecutive fully logged days, so backfilling restores it.
+- Colours more vivid (accent, mood scale, flame), with the accent used in the same places as before.
+
+## Next
+
+Data persistence (in-memory today).

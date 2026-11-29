@@ -1,6 +1,6 @@
-// PROTOTYPE — renders each variant to PNG for quick review:
-//   variant-X.png        light + dark side by side, under a fake menu bar
-//   variant-X-extra.png  celebration frame (dark) + Setup in Custom (light) + Setup in 75 Hard (dark)
+// DEV TOOL — `make snapshots` renders the popover to PNG for design review.
+//   tracker.png        today, light + dark
+//   tracker-extra.png  celebration (dark) · editing a past day (light) · setup in Custom (dark)
 import SwiftUI
 import AppKit
 
@@ -9,27 +9,28 @@ enum Snapshot {
     static func run(to dir: String) {
         _ = NSApplication.shared
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        for v in Store.variants {
-            let s = Store(variant: v)
-            write(HStack(alignment: .top, spacing: 0) {
-                Mock(scheme: .light) { CurrentVariant() }
-                Mock(scheme: .dark) { CurrentVariant() }
-            }.environmentObject(s), "\(dir)/variant-\(v).png")
 
-            let done = Store(variant: v)
-            for i in done.hardHabits.indices { done.hardHabits[i].progress = done.hardHabits[i].goal }
-            done.capturePhoto(done.hardHabits.last!.id)
-            done.celebrateAt = nil
-            done.frozenCelebration = 0.55
-            let custom = Store(variant: v); custom.preset = .custom; custom.showSetup = true
-            let hard = Store(variant: v); hard.showSetup = true
+        let s = Store()
+        write(HStack(alignment: .top, spacing: 0) {
+            Mock(scheme: .light) { TrackerView() }
+            Mock(scheme: .dark) { TrackerView() }
+        }.environmentObject(s), "\(dir)/tracker.png")
 
-            write(HStack(alignment: .top, spacing: 0) {
-                Mock(scheme: .dark) { CurrentVariant() }.environmentObject(done)
-                Mock(scheme: .light) { CurrentVariant() }.environmentObject(custom)
-                Mock(scheme: .dark) { CurrentVariant() }.environmentObject(hard)
-            }, "\(dir)/variant-\(v)-extra.png")
+        let done = Store()
+        for h in done.hardHabits {   // adjust() clamps to the goal, so +100 steps = done
+            if h.kind == .photo { done.capturePhoto(h.id) } else { done.adjust(h.id, 100) }
         }
+        done.celebration = (done.today, .now)
+        done.frozenCelebration = 0.55
+
+        let past = Store(); past.select(9)
+        let setup = Store(); setup.preset = .custom; setup.showSetup = true
+
+        write(HStack(alignment: .top, spacing: 0) {
+            Mock(scheme: .dark) { TrackerView() }.environmentObject(done)
+            Mock(scheme: .light) { TrackerView() }.environmentObject(past)
+            Mock(scheme: .dark) { TrackerView() }.environmentObject(setup)
+        }, "\(dir)/tracker-extra.png")
     }
 
     private static func write<V: View>(_ view: V, _ path: String) {
@@ -41,9 +42,8 @@ enum Snapshot {
     }
 }
 
-/// A fake menu bar strip with the variant's label, and the popover hanging below it.
+/// A fake menu bar strip with the label, and the popover hanging below it.
 private struct Mock<Content: View>: View {
-    @EnvironmentObject var store: Store
     var scheme: ColorScheme
     @ViewBuilder var content: Content
 
@@ -64,8 +64,8 @@ private struct Mock<Content: View>: View {
             .background(scheme == .dark ? rgb(0x1A1A1E) : rgb(0x2A3550))
 
             content
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.black.opacity(0.15)))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.black.opacity(0.15)))
                 .compositingGroup()
                 .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
                 .padding(.horizontal, 24)
