@@ -68,5 +68,30 @@ enum LoginSelfTest {
         check(short == "Couldn't change it: Bad thing", "login error text is collapsed and trimmed")
         let long = LoginItem.errorText(NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: String(repeating: "word ", count: 40)]))
         check(long.count <= 70 && long.hasSuffix("…"), "login error text is cut to 70 characters (\(long.count))")
+
+        // 5. Height guard: Setup never scrolls, so every state must fit in 720 pt.
+        let longError = LoginItem.errorText(NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: String(repeating: "word ", count: 40)]))
+        let states: [(String, LoginUI)] = [
+            ("enabled", ui(.enabled)), ("disabled", ui(.disabled)), ("requiresApproval", ui(.requiresApproval)),
+            ("notFound", ui(.notFound)), ("unbundled", ui(.unbundled)),
+            ("requiresApproval+error", LoginUI.make(status: .requiresApproval, error: longError)),
+        ]
+        for scheme in [ColorScheme.light, .dark] {
+            for preset in [Preset.custom, .hard75] {
+                for (name, state) in states {
+                    let store = Store.sample()
+                    store.preset = preset
+                    let view = SetupView(theme: .graphite(scheme))
+                        .environmentObject(store)
+                        .environment(\.colorScheme, scheme)
+                        .environment(\.loginUIOverride, state)
+                    let r = ImageRenderer(content: view.environment(\.staticRender, true))
+                    r.scale = 1
+                    guard let cg = r.cgImage else { check(false, "render Setup \(name)"); continue }
+                    check(cg.width == 600 && cg.height > 300 && cg.height <= 720,
+                          "Setup fits in \(cg.height) pt (\(name), \(scheme), \(preset.rawValue))")
+                }
+            }
+        }
     }
 }
