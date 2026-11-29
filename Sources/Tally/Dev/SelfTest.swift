@@ -1,5 +1,6 @@
 // DEV TOOL — `make selftest` checks persistence end to end in a temporary folder.
 import AppKit
+import AVFoundation
 import SwiftUI
 
 @MainActor
@@ -192,6 +193,54 @@ enum SelfTest {
         cs.clearPhoto(photoID)
         cs.useCameraPhoto(big)
         check(photoEntry()?.photo == nil, "use photo without an open camera does nothing")
+
+        // 6. Mirrored crop (pure, no hardware).
+        func quadrants(_ w: Int, _ h: Int) -> CGImage? {
+            let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            func fill(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ x: Int, _ y: Int) {   // y from the top
+                ctx.setFillColor(red: r, green: g, blue: b, alpha: 1)
+                ctx.fill(CGRect(x: x, y: h - y - h / 2, width: w / 2, height: h / 2))
+            }
+            fill(1, 0, 0, 0, 0); fill(0, 0, 1, w / 2, 0); fill(0, 1, 0, 0, h / 2); fill(1, 1, 1, w / 2, h / 2)
+            return ctx.makeImage()
+        }
+        func pixel(_ cg: CGImage, _ x: Int, _ y: Int) -> (r: Int, g: Int, b: Int) {
+            var px = [UInt8](repeating: 0, count: 4)
+            let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(cg, in: CGRect(x: -x, y: -(cg.height - 1 - y), width: cg.width, height: cg.height))   // y from the top
+            return (Int(px[0]), Int(px[1]), Int(px[2]))
+        }
+        func is_(_ p: (r: Int, g: Int, b: Int), _ r: Int, _ g: Int, _ b: Int) -> Bool {
+            abs(p.r - r) <= 8 && abs(p.g - g) <= 8 && abs(p.b - b) <= 8
+        }
+        func corners(_ c: CGImage) -> [(r: Int, g: Int, b: Int)] {
+            [pixel(c, 0, 0), pixel(c, c.width - 1, 0), pixel(c, 0, c.height - 1), pixel(c, c.width - 1, c.height - 1)]
+        }
+        let q = quadrants(8, 6)!
+        let qc = corners(q)
+        check(is_(qc[0], 255, 0, 0) && is_(qc[1], 0, 0, 255) && is_(qc[2], 0, 255, 0) && is_(qc[3], 255, 255, 255),
+              "test helper reads the source quadrants")
+        let m = mirroredCrop(q, aspect: 4.0 / 3.0)!
+        let mc = corners(m)
+        check(m.width == 8 && m.height == 6 && is_(mc[0], 0, 0, 255) && is_(mc[1], 255, 0, 0) && is_(mc[2], 255, 255, 255) && is_(mc[3], 0, 255, 0),
+              "mirroredCrop flips left to right")
+        check(is_(mc[0], 0, 0, 255) && is_(mc[2], 255, 255, 255) && !is_(mc[2], 0, 255, 0), "mirroredCrop does not flip top to bottom")
+        let wide = mirroredCrop(quadrants(16, 9)!, aspect: 4.0 / 3.0)!
+        check(wide.width == 12 && wide.height == 9, "mirroredCrop centre-crops 16:9 to 4:3 (\(wide.width)×\(wide.height))")
+        let narrow = mirroredCrop(quadrants(6, 8)!, aspect: 4.0 / 3.0)!
+        check(narrow.width == 6 && narrow.height == 4, "mirroredCrop narrow image keeps full width (\(narrow.width)×\(narrow.height))")
+
+        // 7. Camera gate (pure).
+        check([AVAuthorizationStatus.authorized, .notDetermined, .denied].allSatisfy { CameraGate.gate(bundled: false, status: $0, hasDevice: true) == .unbundled },
+              "unbundled run never touches the camera")
+        check(CameraGate.gate(bundled: true, status: .denied, hasDevice: true) == .denied
+              && CameraGate.gate(bundled: true, status: .restricted, hasDevice: true) == .denied,
+              "denied and restricted show the settings message")
+        check(CameraGate.gate(bundled: true, status: .authorized, hasDevice: false) == .noDevice, "no camera device is reported")
+        check(CameraGate.gate(bundled: true, status: .notDetermined, hasDevice: true) == .ask
+              && CameraGate.gate(bundled: true, status: .authorized, hasDevice: true) == .go, "first run asks, then goes")
 
         print(ok ? "selftest passed" : "selftest FAILED")
         return ok
