@@ -1,17 +1,49 @@
-// DEV TOOL — `make selftest` checks persistence end to end in a temporary folder.
+// DEV TOOL — `make selftest` runs the self-test suites. `--selftest <area>` runs one suite.
 import AppKit
 import AVFoundation
 import SwiftUI
 
 @MainActor
 enum SelfTest {
-    static func run() -> Bool {
+    typealias Check = (Bool, String) -> Void
+
+    /// One line per suite, ALPHABETICAL by name. Each line ends with a comma.
+    /// A new suite adds one line and nothing else.
+    static let suites: [(name: String, run: (Check) -> Void)] = [
+        ("legacy", legacyRun),
+        ("login", LoginSelfTest.run),
+    ]
+    static var areas: [String] { suites.map(\.name) }
+
+    /// One temp root per process. The driver removes it when the run ends.
+    private static let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tally-selftest-\(UUID().uuidString)")
+
+    /// A folder of its own for one suite (not created here; `Storage(dir:)` creates it).
+    static func scratchDir(_ suite: String) -> URL { root.appendingPathComponent(suite) }
+
+    /// The 4000×3000 green photo. A new image per call, so suites share no state.
+    static func bigImage() -> NSImage {
+        NSImage(size: NSSize(width: 4000, height: 3000), flipped: false) { r in NSColor.systemGreen.setFill(); r.fill(); return true }
+    }
+
+    /// `area == nil` runs every suite in registry order.
+    static func run(area: String? = nil) -> Bool {
         _ = NSApplication.shared
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tally-selftest-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
+        defer { try? FileManager.default.removeItem(at: root) }
         var ok = true
         func check(_ cond: Bool, _ msg: String) { print(cond ? "  ✓ \(msg)" : "  ✗ \(msg)"); ok = ok && cond }
-        LoginSelfTest.run(check)
+        for s in suites where area == nil || area == s.name {
+            print("[\(s.name)]")
+            s.run(check)
+        }
+        print(ok ? "selftest passed" : "selftest FAILED")
+        return ok
+    }
+
+    private static func legacyRun(_ check: Check) {
+        let dir = SelfTest.scratchDir("legacy")
+        let big = SelfTest.bigImage()
 
         // 1. Log on day 3 of a custom challenge, save, reload.
         let a = Store(storage: Storage(dir: dir))
@@ -21,7 +53,6 @@ enum SelfTest {
         a.toggle(a.customHabits[0].id)
         a.adjust(walk.id, 3)
         a.setMood(4)
-        let big = NSImage(size: NSSize(width: 4000, height: 3000), flipped: false) { r in NSColor.systemGreen.setFill(); r.fill(); return true }
         a.select(2)
         a.setPhoto(a.customHabits[0].id, big)
         a.save()
@@ -332,8 +363,5 @@ enum SelfTest {
         }
         let heights = [ColorScheme.light, .dark].flatMap { sc in [nil, 3, 10].map { cardHeight($0, sc) } }
         check(heights.allSatisfy { $0 > 0 } && Set(heights).count == 1, "camera card keeps its height with the countdown on or off (\(heights.first ?? 0) pt)")
-
-        print(ok ? "selftest passed" : "selftest FAILED")
-        return ok
     }
 }
