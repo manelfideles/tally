@@ -20,6 +20,7 @@ struct CameraView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(title).font(theme.f(16, .bold))
                 previewArea
+                    .overlay { countdownDigit }   // outside the mirrored preview, so the digit reads correctly
                     .frame(width: 304, height: 228)
                     .clipShape(RoundedRectangle(cornerRadius: theme.radius, style: .continuous))
                 HStack(spacing: 8) {
@@ -43,7 +44,12 @@ struct CameraView: View {
             button("Take", filled: true) {}
         } else {
             switch camera.phase {
-            case .live: button("Take", filled: true) { camera.take() }
+            case .live:
+                if camera.countdown == nil {
+                    button("Take", filled: true) { camera.take(after: store.cameraTimer.seconds) }
+                } else {
+                    button("Cancel timer", filled: true) { camera.cancelCountdown() }
+                }
             case .captured:
                 button("Retake", filled: false) { camera.retake() }
                 button("Use photo", filled: true) {
@@ -77,6 +83,17 @@ struct CameraView: View {
             case .noDevice: message("No camera found.")
             case .failed: message("The camera could not start.")
             }
+        }
+    }
+
+    @ViewBuilder private var countdownDigit: some View {
+        if let n = camera.countdown {
+            Text("\(n)")
+                .font(.system(size: 96, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.5), radius: 8)
+                .accessibilityLabel("Photo in \(n) seconds")
         }
     }
 

@@ -243,6 +243,49 @@ enum SelfTest {
         check(CameraGate.gate(bundled: true, status: .notDetermined, hasDevice: true) == .ask
               && CameraGate.gate(bundled: true, status: .authorized, hasDevice: true) == .go, "first run asks, then goes")
 
+        // 8. Camera timer: default, persistence, bad values, countdown (no hardware).
+        let tdir = dir.appendingPathComponent("timer")
+        let t1 = Store(storage: Storage(dir: tdir))
+        check(t1.cameraTimer == .s3 && CameraTimer.default == .s3, "camera timer defaults to 3 s")
+        check(CameraTimer.allCases.map(\.label) == ["Off", "3 s", "5 s", "10 s"], "camera timer offers Off, 3, 5 and 10 s")
+        t1.cameraTimer = .s10
+        t1.save()
+        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s10, "camera timer choice survives a restart")
+        t1.cameraTimer = .off
+        t1.save()
+        check(Store(storage: Storage(dir: tdir)).cameraTimer == .off, "camera timer Off survives a restart")
+        t1.cameraTimer = .s5
+        t1.requestStartOver(); t1.confirm(); t1.save()
+        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s5, "start over keeps the camera timer")
+        func rewrite(_ edit: (inout [String: Any]) -> Void) {
+            let url = Storage(dir: tdir).dataURL
+            var obj = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any] ?? [:]
+            edit(&obj)
+            try? JSONSerialization.data(withJSONObject: obj).write(to: url)
+        }
+        rewrite { $0.removeValue(forKey: "cameraTimer") }
+        let old = Store(storage: Storage(dir: tdir))
+        check(old.cameraTimer == .s3 && old.preset == .hard75, "old data.json without the key loads with a 3 s timer")
+        rewrite { $0["cameraTimer"] = 7 }
+        let bad = Store(storage: Storage(dir: tdir))
+        check(bad.cameraTimer == .s3 && bad.preset == .hard75 && bad.today == 1, "unknown camera timer value falls back to 3 s and the file still loads")
+        rewrite { $0["cameraTimer"] = "soon" }
+        rewrite { $0["cameraTimer"] = 3.5 }
+        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s3, "a fractional camera timer value falls back to 3 s")
+        rewrite { $0["cameraTimer"] = "soon" }
+        let junk = Store(storage: Storage(dir: tdir))
+        check(junk.cameraTimer == .s3 && junk.preset == .hard75 && junk.today == 1, "a non-number camera timer value falls back to 3 s and the file still loads")
+        rewrite { $0["cameraTimer"] = NSNull() }
+        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s3, "a null camera timer value falls back to 3 s")
+        var cd = Countdown(seconds: 3)
+        let fires = [cd.tick(), cd.tick(), cd.tick(), cd.tick()]
+        check(fires == [false, false, true, false] && cd.remaining == 0, "countdown fires once at 0, never early, never twice")
+        var zero = Countdown(seconds: 0)
+        check(!zero.tick() && zero.remaining == 0 && Countdown(seconds: -4).remaining == 0, "countdown of 0 or less never fires")
+        let cam = CameraController()
+        cam.take(after: 3)
+        check(cam.countdown == nil, "take(after:) does nothing when the camera is not live")
+
         print(ok ? "selftest passed" : "selftest FAILED")
         return ok
     }
