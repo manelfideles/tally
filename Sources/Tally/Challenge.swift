@@ -72,6 +72,56 @@ struct Challenge {
         return n
     }
     var roughDays: Int { (1...today).filter { isComplete($0) && (mood($0) ?? 5) <= 2 }.count }
+
+    // MARK: logging
+
+    /// What a log edit did, so the caller knows whether to write the change back and whether to celebrate.
+    enum LogResult { case unchanged, logged, completedDay }
+
+    /// Edits one day's log. The first edit of a day stores a copy of that day's habits.
+    @discardableResult
+    mutating func edit(day: Int, _ f: (inout DayLog) -> Void) -> LogResult {
+        let wasComplete = isComplete(day)
+        var log = logs[key(day)] ?? DayLog()
+        if log.habits == nil { log.habits = habits(on: day) }
+        f(&log)
+        logs[key(day)] = log
+        return !wasComplete && isComplete(day) ? .completedDay : .logged
+    }
+
+    /// An unknown habit id writes nothing.
+    @discardableResult
+    mutating func toggle(_ id: UUID, on day: Int) -> LogResult {
+        guard let h = habits(on: day).first(where: { $0.id == id }) else { return .unchanged }
+        return edit(day: day) { log in
+            let done = (log.progress[id.uuidString] ?? 0) >= h.goal - 0.0001
+            log.progress[id.uuidString] = done ? 0 : h.goal
+        }
+    }
+
+    @discardableResult
+    mutating func adjust(_ id: UUID, _ sign: Double, on day: Int) -> LogResult {
+        guard let h = habits(on: day).first(where: { $0.id == id }) else { return .unchanged }
+        return edit(day: day) { log in
+            log.progress[id.uuidString] = max(0, min(h.goal, (log.progress[id.uuidString] ?? 0) + sign * h.step))
+        }
+    }
+
+    @discardableResult
+    mutating func setMood(_ m: Int, on day: Int) -> LogResult { edit(day: day) { $0.mood = m } }
+
+    /// Today's log always records the habits that apply today. Returns true only when it changed something,
+    /// so the caller can write back on a real change and never in a loop.
+    @discardableResult
+    mutating func recordTodayHabits() -> Bool {
+        let k = key(today)
+        let current = habits   // a local: `habits` reads `self`, which `logs[k]?.habits = ...` is modifying
+        if logs[k] != nil && logs[k]?.habits != current {
+            logs[k]?.habits = current
+            return true
+        }
+        return false
+    }
 }
 
 extension Habit {

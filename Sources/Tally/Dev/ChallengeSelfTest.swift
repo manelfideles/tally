@@ -190,6 +190,112 @@ enum ChallengeSelfTest {
         s46.customHabits.removeAll { $0.id == hCount.id }
         check(streakBefore == 3 && s46.streak == streakBefore, "deleted habit: the streak over past days does not change")
 
+        // MARK: log edits (scenario "ten")
+
+        var e59 = ten()
+        e59.toggle(hCheck.id, on: 10)
+        let checkOn = e59.logs[e59.key(10)]?.progress[id(hCheck)] == 1
+        e59.toggle(hCheck.id, on: 10)
+        check(checkOn && e59.logs[e59.key(10)]?.progress[id(hCheck)] == 0, "toggle: a check habit goes done, and a second toggle clears it")
+        var e60 = ten()
+        e60.toggle(hCount.id, on: 10)
+        let atGoal = e60.logs[e60.key(10)]?.progress[id(hCount)] == 2
+        e60.toggle(hCount.id, on: 10)
+        check(atGoal && e60.logs[e60.key(10)]?.progress[id(hCount)] == 0, "toggle: a counter goes between 0 and its goal")
+        var e61 = ten()
+        let logCount = e61.logs.count
+        let unknown = e61.toggle(UUID(), on: 10)
+        let unknownAdjust = e61.adjust(UUID(), 1, on: 10)
+        check(unknown == .unchanged && unknownAdjust == .unchanged && e61.logs.count == logCount && e61.logs[e61.key(10)] == nil,
+              "toggle: an unknown habit id returns unchanged and writes nothing")
+        var e62 = ten()
+        e62.adjust(hCount.id, 1, on: 10)
+        let step = e62.logs[e62.key(10)]?.progress[id(hCount)] == 0.5
+        e62.adjust(hCount.id, 100, on: 10)
+        let top = e62.logs[e62.key(10)]?.progress[id(hCount)] == 2
+        e62.adjust(hCount.id, -100, on: 10)
+        check(step && top && e62.logs[e62.key(10)]?.progress[id(hCount)] == 0, "adjust: adds sign times step and clamps at 0 and at the goal")
+        var e63 = ten()
+        e63.setMood(2, on: 5)
+        check(e63.mood(5) == 2 && e63.mood(3) == nil && e63.mood(10) == nil, "setMood: stores the mood on that day only")
+        var e64 = make(day: 10)
+        e64.toggle(hCheck.id, on: 10)
+        var e64past = ten()
+        e64past.toggle(hCheck.id, on: 4)
+        check(e64.logs[e64.key(10)]?.habits == e64.habits && e64past.logs[e64past.key(4)]?.habits == e64past.habits,
+              "edit: the first edit of a day stores a copy of that day's habits")
+
+        var e65 = ten()
+        let r1 = e65.toggle(hCheck.id, on: 10)
+        let r2 = e65.adjust(hCount.id, 100, on: 10)
+        let r3 = e65.edit(day: 10) { $0.photos[id(hPhoto)] = "p10.jpg" }
+        check(r1 == .logged && r2 == .logged && r3 == .completedDay && e65.isComplete(10), "edit: returns completedDay only for the edit that completes the day")
+        let r4 = e65.setMood(3, on: 10)
+        let r5 = e65.edit(day: 10) { $0.photos[id(hPhoto)] = "again.jpg" }
+        check(r4 == .logged && r5 == .logged && e65.isComplete(10), "edit: a later edit on a complete day returns logged, not completedDay")
+        var e67 = ten()
+        e67.logs[e67.key(2)]?.habits = [hCheck]
+        let past1 = e67.toggle(hCount.id, on: 2)
+        let past2 = e67.toggle(hCheck.id, on: 2)
+        check(past1 == .unchanged && past2 == .logged && e67.logs[e67.key(2)]?.habits == [hCheck],
+              "edit: an edit on a past day uses that day's own habits")
+        var e68 = ten()
+        e68.toggle(hCheck.id, on: 7)
+        e68.adjust(hCount.id, 100, on: 7)
+        let fill = e68.edit(day: 7) { $0.photos[id(hPhoto)] = "p7.jpg" }
+        check(fill == .completedDay && e68.openDays == [4] && e68.streak == 5, "backfill: logging the missing habits of day 7 restores the streak")
+
+        // MARK: recordTodayHabits
+
+        var k69 = ten()
+        finish(&k69, 10)
+        k69.logs[k69.key(10)]?.habits = [hCheck]
+        let stamped = k69.recordTodayHabits()
+        check(stamped && k69.logs[k69.key(10)]?.habits == k69.habits, "recordTodayHabits: stamps today's log when its copy differs and returns true")
+        var k70 = ten()
+        finish(&k70, 10)
+        let same = k70.recordTodayHabits()
+        check(!same && k70.logs[k70.key(10)]?.habits == k70.habits, "recordTodayHabits: returns false and changes nothing when the copy is equal")
+        var k71 = ten()
+        let none = k71.recordTodayHabits()
+        check(!none && k71.logs[k71.key(10)] == nil, "recordTodayHabits: returns false when today has no log")
+        var k72 = ten()
+        finish(&k72, 10)
+        k72.logs[k72.key(10)]?.habits = [hCheck]
+        k72.logs[k72.key(2)]?.habits = [hCount]
+        k72.recordTodayHabits()
+        check(k72.logs[k72.key(2)]?.habits == [hCount], "recordTodayHabits: never rewrites a past day's copy")
+
+        // MARK: Store log edits and save
+
+        let cel = Store(storage: nil)
+        cel.preset = .custom
+        cel.customHabits = [Habit(title: "A"), Habit(title: "B")]
+        let first = cel.customHabits[0].id, second = cel.customHabits[1].id
+        cel.toggle(first)
+        let quiet = cel.celebration == nil
+        cel.toggle(second)
+        check(quiet && cel.celebration?.day == cel.today, "store: completing the day starts the celebration for that day")
+        let pic = Store(storage: nil)
+        pic.preset = .custom
+        pic.customHabits = [Habit(title: "Pic", kind: .photo)]
+        let quietPic = pic.celebration == nil
+        pic.setPhoto(pic.customHabits[0].id, SelfTest.bigImage())
+        check(quietPic && pic.isComplete(pic.today) && pic.celebration?.day == pic.today, "store: a photo that completes the day starts the celebration")
+
+        let saver = Store(storage: Storage(dir: SelfTest.scratchDir("challenge")))
+        saver.preset = .custom
+        saver.toggle(saver.customHabits[0].id)
+        saver.customHabits[0].title = "Renamed"
+        let stale = saver.logs[saver.key(saver.today)]?.habits != saver.habits
+        saver.save()
+        check(stale && saver.logs[saver.key(saver.today)]?.habits == saver.habits, "store: save records today's habits in today's log")
+        var resaved = 0
+        let watch = saver.objectWillChange.sink { resaved += 1 }
+        saver.save()
+        watch.cancel()
+        check(resaved == 0, "store: a second save with nothing to change sends no objectWillChange")
+
         // MARK: Store characterization (day 23 of 75 Hard, numbers worked out by hand from Store.sample())
 
         let s = Store.sample()

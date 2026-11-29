@@ -79,9 +79,10 @@ final class Store: ObservableObject {
     }
 
     func save() {
-        // Today's log always records the habits that apply today.
-        let k = key(today)
-        if logs[k] != nil && logs[k]?.habits != habits { logs[k]?.habits = habits }
+        // Today's log always records the habits that apply today. Write back only on a real change:
+        // an unconditional write would signal, autosave would run again, and that would loop.
+        var c = challenge
+        if c.recordTodayHabits() { challenge = c }
         persistence.save(snapshot)
     }
 
@@ -128,18 +129,9 @@ final class Store: ObservableObject {
 
     // MARK: logging (always on the selected day)
 
-    func toggle(_ id: UUID) {
-        guard let h = habits(on: selectedDay).first(where: { $0.id == id }) else { return }
-        edit { log in
-            let done = (log.progress[id.uuidString] ?? 0) >= h.goal - 0.0001
-            log.progress[id.uuidString] = done ? 0 : h.goal
-        }
-    }
-    func adjust(_ id: UUID, _ sign: Double) {
-        guard let h = habits(on: selectedDay).first(where: { $0.id == id }) else { return }
-        edit { log in log.progress[id.uuidString] = max(0, min(h.goal, (log.progress[id.uuidString] ?? 0) + sign * h.step)) }
-    }
-    func setMood(_ m: Int) { edit { $0.mood = m } }
+    func toggle(_ id: UUID) { let day = selectedDay; apply(day: day) { $0.toggle(id, on: day) } }
+    func adjust(_ id: UUID, _ sign: Double) { let day = selectedDay; apply(day: day) { $0.adjust(id, sign, on: day) } }
+    func setMood(_ m: Int) { let day = selectedDay; apply(day: day) { $0.setMood(m, on: day) } }
 
     func uploadPhoto(_ id: UUID) {
         NSApp.activate(ignoringOtherApps: true)
@@ -172,12 +164,17 @@ final class Store: ObservableObject {
 
     private func edit(_ f: (inout DayLog) -> Void) {
         let day = selectedDay
-        let wasComplete = isComplete(day)
-        var log = logs[key(day)] ?? DayLog()
-        if log.habits == nil { log.habits = habits(on: day) }
-        f(&log)
-        logs[key(day)] = log
-        if !wasComplete && isComplete(day) { celebrate(day) }
+        apply(day: day) { $0.edit(day: day, f) }
+    }
+
+    /// Runs a Challenge edit on a copy and writes it back only when it changed something.
+    /// One write = one objectWillChange, like the old `logs[key] = log`. A no-op edit sends nothing.
+    private func apply(day: Int, _ f: (inout Challenge) -> Challenge.LogResult) {
+        var c = challenge
+        let result = f(&c)
+        guard result != .unchanged else { return }
+        challenge = c
+        if result == .completedDay { celebrate(day) }
     }
 
     func celebrate(_ day: Int? = nil) {
