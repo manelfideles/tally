@@ -11,7 +11,7 @@ struct PlannedNotification: Equatable {
     var body: String
 }
 
-/// Decides which alerts to schedule. Pure: it never touches `UNUserNotificationCenter`,
+/// Decides which alerts to schedule. Pure: it never touches the notification center,
 /// so the self-test can check it in an unbundled binary.
 enum ReminderPlanner {
     static let idPrefix = "tally.reminder."
@@ -99,14 +99,22 @@ protocol NotificationService {
     func add(_ notification: PlannedNotification)
 }
 
+/// What the scheduler needs from the model. Three closures; nothing else.
+struct ReminderInput {
+    var plan: () -> [PlannedNotification]     // the alerts that should be pending now
+    var anyReminderOn: () -> Bool             // is at least one reminder switched on
+    var report: (AlertStatus) -> Void         // tells the model the permission changed
+}
+
 /// Decides when to ask for permission, when to clear pending alerts, when to skip an equal plan
-/// and which call wins. It talks to the system only through a `NotificationService`.
+/// and which call wins. It talks to the system only through a `NotificationService` and reads the
+/// model only through a `ReminderInput`. It never exists in an unbundled binary: its owner checks `isBundled` first.
 final class ReminderAlerts {
     static var isBundled: Bool { Bundle.main.bundleIdentifier != nil }
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
 
     private let service: NotificationService
-    private weak var store: Store?
+    private let input: ReminderInput
     private var cancellables = Set<AnyCancellable>()
     private var status: AlertStatus = .unknown
     private var lastScheduledPlan: [PlannedNotification]?
@@ -115,27 +123,24 @@ final class ReminderAlerts {
     private var isRequesting = false
     private var didRequest = false
 
-    init(service: NotificationService) { self.service = service }
+    init(service: NotificationService, input: ReminderInput) {
+        self.service = service
+        self.input = input
+    }
 
-    /// Reads the permission, wires the triggers (changes, day change, time zone, app active) and runs a first pass.
-    func start(store: Store) {
-        guard Self.isBundled else { return }
-        self.store = store
+    /// Wires the triggers (changes, day change, time zone, app active) and runs a first pass.
+    /// This is the only place with Combine and `NSApplication`. The timing is not self-tested.
+    func start(changes: AnyPublisher<Void, Never>) {
         let nc = NotificationCenter.default
-        // `objectWillChange` fires before the change lands; the 1 s debounce lets the state settle.
+        // `changes` fires before the change lands; the 1 s debounce lets the state settle.
         // Day or time zone changes force a reschedule: the plan can look equal while real fire times differ.
         Publishers.Merge3(
-            store.objectWillChange.map { false },
+            changes.map { false },
             nc.publisher(for: .NSCalendarDayChanged).map { _ in true },
             nc.publisher(for: .NSSystemTimeZoneDidChange).map { _ in true })
-            .handleEvents(receiveOutput: { [weak self] force in if force { self?.forceNext = true } })
+            .handleEvents(receiveOutput: { [weak self] force in self?.noteTrigger(force: force) })
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                let force = self.forceNext
-                self.forceNext = false
-                self.pass(force: force)
-            }
+            .sink { [weak self] _ in self?.settle() }
             .store(in: &cancellables)
         nc.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.refreshStatus() }
@@ -143,13 +148,27 @@ final class ReminderAlerts {
         refreshStatus()
     }
 
+    /// One trigger event, before the debounce. A forced event stays forced until `settle()`.
+    func noteTrigger(force: Bool) {
+        if force { forceNext = true }
+    }
+
+    /// The debounce fired: read and clear the sticky force flag, then run a pass.
+    func settle() {
+        let force = forceNext
+        forceNext = false
+        pass(force: force)
+    }
+
     /// Re-reads the system permission, then runs a pass.
     func refreshStatus() {
-        guard Self.isBundled else { return }
         service.authorizationStatus { [weak self] new in
             guard let self else { return }
-            if new != self.status { self.status = new; self.lastScheduledPlan = nil }
-            if self.store?.alertStatus != new { self.store?.alertStatus = new }
+            if new != self.status {
+                self.status = new
+                self.lastScheduledPlan = nil
+                self.input.report(new)
+            }
             self.pass(force: false)
         }
     }
@@ -158,10 +177,10 @@ final class ReminderAlerts {
 
     // MARK: pass
 
-    private func pass(force: Bool) {
-        guard Self.isBundled, let store else { return }
+    /// Internal so the self-test can call it without Combine timing.
+    func pass(force: Bool) {
         if status == .unknown { refreshStatus(); return }
-        if status == .notDetermined && !store.activeReminders.isEmpty && !didRequest {
+        if status == .notDetermined && input.anyReminderOn() && !didRequest {
             requestPermission()
             return
         }
@@ -171,7 +190,7 @@ final class ReminderAlerts {
             lastScheduledPlan = []
             return
         }
-        let plan = store.reminderPlan()
+        let plan = input.plan()
         if !force && plan == lastScheduledPlan { return }
         lastScheduledPlan = plan
         reschedule(plan)

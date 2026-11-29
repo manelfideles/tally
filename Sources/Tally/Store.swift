@@ -243,9 +243,14 @@ final class Store: ObservableObject {
     func startReminders() {
         guard alerts == nil else { return }
         guard ReminderAlerts.isBundled else { alertStatus = .unbundled; return }
-        let a = ReminderAlerts(service: SystemNotificationService())
+        let a = ReminderAlerts(
+            service: SystemNotificationService(),
+            input: ReminderInput(
+                plan: { [weak self] in self?.reminderPlan() ?? [] },
+                anyReminderOn: { [weak self] in !(self?.activeReminders.isEmpty ?? true) },
+                report: { [weak self] s in if self?.alertStatus != s { self?.alertStatus = s } }))
         alerts = a
-        a.start(store: self)
+        a.start(changes: objectWillChange.eraseToAnyPublisher())
     }
 
     /// Re-reads the system permission (a no-op unbundled).
