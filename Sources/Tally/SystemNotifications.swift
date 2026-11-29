@@ -12,11 +12,24 @@ extension AlertStatus {
     }
 }
 
+/// Shows alerts as a banner even while Tally is the active app.
+private final class BannerPresenter: NSObject, UNUserNotificationCenterDelegate {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+}
+
 /// The adapter over the real notification center. It is the only code that names `UNUserNotificationCenter`.
 /// The system calls back on an arbitrary queue; this class hops to the main thread before it calls the scheduler.
+/// It also installs the banner delegate.
 /// Never create it unbundled (`make run`): the center raises an exception without a bundle id.
 final class SystemNotificationService: NotificationService {
     private var center: UNUserNotificationCenter { .current() }
+    /// The center holds its delegate weakly, so this class keeps it alive for the whole run.
+    private let presenter = BannerPresenter()
+
+    init() { UNUserNotificationCenter.current().delegate = presenter }
 
     func authorizationStatus(_ completion: @escaping (AlertStatus) -> Void) {
         nonisolated(unsafe) let done = completion

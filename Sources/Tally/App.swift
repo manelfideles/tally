@@ -1,17 +1,10 @@
 import SwiftUI
 import AppKit
-import UserNotifications
 
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)   // menu bar only, no Dock icon
-        if ReminderAlerts.isBundled { UNUserNotificationCenter.current().delegate = self }
         Store.live.startReminders()
-    }
-    /// Show alerts as a banner even while Tally is the active app.
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .sound])
     }
 
     func applicationWillTerminate(_ notification: Notification) {
