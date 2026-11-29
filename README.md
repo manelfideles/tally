@@ -17,7 +17,9 @@ Run the 75 Hard challenge, or build your own set of habits. Everything stays on 
 - **75 squares, coloured by mood.** Each finished day takes the colour of the mood you logged. On the hard days you finished anyway, the colour shows it.
 - **Forgot to log? Fix it later.** A missed log never resets the challenge. The day stays open until you complete it.
 - **A small celebration** plays when you complete a day.
-- **Progress photos** come from a file. Webcam capture is planned.
+- **Progress photos** from the Mac's webcam (live, mirrored preview, like Photo Booth) or from a file.
+- **Reminders that know your day.** Each reminder alerts you at its time and lists what is left ("Left today: Water, Read"). Once the day is complete, reminders stay quiet.
+- **Opens at login**, if you want it to.
 - **International units.** Litres, kilometres, a 24-hour clock, and day-month dates.
 - **Light and dark mode.** Tally follows your system setting.
 
@@ -46,9 +48,16 @@ The **"N days to finish logging"** link takes you to the first open day. Your st
 
 <p align="center"><img src="docs/screenshots/celebration.png" alt="Day complete celebration" width="600"></p>
 
+### Take the progress photo
+
+Click the camera button on the photo habit. Tally shows a live, mirrored preview. Click **Take**, then **Use photo** or **Retake**.
+The camera turns off when you close the preview or the popover. To use a file instead, click the upload button.
+
+<p align="center"><img src="docs/screenshots/camera.png" alt="Taking the progress photo" width="600"></p>
+
 ### Setup
 
-Click **Setup** to choose the program, set the start date, edit habits (in *Custom*), and manage reminders.
+Click **Setup** to choose the program, set the start date, edit habits (in *Custom*), manage reminders, and turn on **Open at login**.
 All the controls are large. Everything fits on one screen, so you never need to scroll.
 
 <p align="center"><img src="docs/screenshots/setup.png" alt="Setup" width="600"></p>
@@ -72,6 +81,20 @@ All data stays on your Mac. Tally has no account, no cloud sync, and no network 
 - Each day keeps a copy of the habits that applied on that day. If you edit or delete a habit, your past days do not change.
 - Tally saves half a second after each change, and again when you quit.
 
+Reminder alerts are scheduled with macOS for the next 7 days. Nothing leaves your Mac.
+
+### Permissions
+
+Tally asks for each permission when it first needs it. You can change them in System Settings.
+
+| Permission | Why | If you say no |
+|---|---|---|
+| Notifications | Reminder alerts | Setup shows a hint and an **Open Settings** button |
+| Camera | Progress photo from the webcam | The camera preview shows a message and **Open Settings**; uploads still work |
+| Login Items | Open at login | Setup shows **Open Login Items** if macOS needs your approval |
+
+These features need the installed app (`make install`). When you run from source (`make run`), they turn off and Setup tells you why.
+
 ## Build and run
 
 You need macOS 14 or later and Swift 5.10 or later. The Xcode Command Line Tools are enough; you do not need the full Xcode.
@@ -84,16 +107,10 @@ make run           # or: run from source in debug mode
 | Command | What it does |
 |---|---|
 | `make app` | Builds `build/Tally.app` |
-| `make selftest` | Checks save and load, photo compression, habit edits, and start over in a temporary folder |
+| `make selftest` | Checks save and load, photos, habit edits, start over, reminder planning, camera flow, login states, and that Setup never needs to scroll |
 | `make screenshots` | Renders the images in `docs/screenshots/` from sample data |
 
 To keep your real data safe while you test, run with `TALLY_DATA_DIR=/some/folder make run`.
-
-## Roadmap
-
-- Reminder notifications (the times are saved, but no alerts yet)
-- Webcam capture for progress photos (the camera button is a placeholder for now)
-- Open at login
 
 ## Project layout
 
@@ -102,11 +119,14 @@ Sources/Tally/
 ├── Model.swift        habits, day logs, reminders, presets
 ├── Storage.swift      local JSON + photo files
 ├── Store.swift        app state, streaks, logging, autosave
+├── Notifications.swift  reminder planning and macOS alerts
+├── Camera.swift       webcam session, mirrored crop
+├── LoginItem.swift    open at login (SMAppService)
 ├── Theme.swift        the "Graphite" colours, light and dark
 ├── Views/             tracker, setup, shared components
 └── Dev/               self-test and screenshot tools
 assets/                app icon and logo
-docs/                  screenshots and design notes
+docs/                  screenshots, design notes, ADRs (docs/adr/)
 ```
 
 The history of the design, with three rounds of prototypes, is in [docs/design-notes.md](docs/design-notes.md).

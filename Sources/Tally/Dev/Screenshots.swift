@@ -18,13 +18,18 @@ enum Screenshots {
         write(Mock(scheme: .light) { TrackerView() }.environmentObject(past), "\(dir)/past-day.png")
 
         let done = Store.sample()
-        for h in Habit.hard75 { if h.kind == .photo { done.capturePhoto(h.id) } else { done.adjust(h.id, 100) } }
+        let samplePhoto = NSImage(systemSymbolName: "person.crop.square.fill", accessibilityDescription: nil)!
+        for h in Habit.hard75 { if h.kind == .photo { done.setPhoto(h.id, samplePhoto) } else { done.adjust(h.id, 100) } }
         done.celebration = (done.today, .now)
         done.frozenCelebration = 0.55
         write(Mock(scheme: .dark) { TrackerView() }.environmentObject(done), "\(dir)/celebration.png")
 
         let setup = Store.sample(); setup.preset = .custom; setup.showSetup = true
-        write(Mock(scheme: .light) { TrackerView() }.environmentObject(setup), "\(dir)/setup.png")
+        write(Mock(scheme: .light) { TrackerView() }.environmentObject(setup)
+            .environment(\.loginUIOverride, LoginUI.make(status: .enabled, error: nil)), "\(dir)/setup.png")   // login row as in the installed app
+
+        let camera = Store.sample(); camera.cameraHabit = Habit.hard75[5].id
+        write(Mock(scheme: .light) { TrackerView() }.environmentObject(camera), "\(dir)/camera.png")
 
         let confirm = Store.sample(); confirm.showSetup = true; confirm.pendingConfirm = .switchProgram(.custom)
         write(Mock(scheme: .dark) { TrackerView() }.environmentObject(confirm), "\(dir)/new-challenge.png")

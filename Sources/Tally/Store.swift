@@ -35,7 +35,10 @@ final class Store: ObservableObject {
     // UI only
     @Published var selectedDay: Int = 1
     @Published var showSetup = false
+    /// Notification permission. `.unknown` until `startReminders()` reads it; only `Store.live` ever does.
+    @Published var alertStatus: AlertStatus = .unknown
     @Published var pendingConfirm: PendingConfirm? = nil
+    @Published var cameraHabit: UUID? = nil
     @Published var celebration: (day: Int, at: Date)? = nil
     var frozenCelebration: Double? = nil   // snapshots only
 
@@ -43,6 +46,7 @@ final class Store: ObservableObject {
     private let storage: Storage?
     private var photoCache: [String: NSImage] = [:]
     private var autosave: AnyCancellable?
+    private var alerts: ReminderAlerts?
 
     /// `storage == nil` keeps everything in memory (snapshots, previews).
     init(storage: Storage?) {
@@ -115,7 +119,10 @@ final class Store: ObservableObject {
     }
     var roughDays: Int { (1...today).filter { isComplete($0) && (mood($0) ?? 5) <= 2 }.count }
 
-    func select(_ day: Int) { selectedDay = max(1, min(today, day)) }
+    func select(_ day: Int) {
+        guard cameraHabit == nil else { return }   // the day must not change under an open camera
+        selectedDay = max(1, min(today, day))
+    }
 
     // MARK: logging (always on the selected day)
 
@@ -139,9 +146,16 @@ final class Store: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url, let img = NSImage(contentsOf: url) { setPhoto(id, img) }
     }
 
-    /// Stub: the real build opens the Mac webcam (AVFoundation) in the popover.
-    func capturePhoto(_ id: UUID) {
-        setPhoto(id, NSImage(systemSymbolName: "person.crop.square.fill", accessibilityDescription: nil)!)
+    /// Opens the camera overlay for a photo habit of the selected day.
+    func openCamera(_ id: UUID) {
+        guard habits(on: selectedDay).contains(where: { $0.id == id && $0.kind == .photo }) else { return }
+        cameraHabit = id
+    }
+    func cancelCamera() { cameraHabit = nil }
+    func useCameraPhoto(_ image: NSImage) {
+        guard let id = cameraHabit else { return }
+        setPhoto(id, image)
+        cameraHabit = nil
     }
 
     func setPhoto(_ id: UUID, _ image: NSImage) {
@@ -222,6 +236,26 @@ final class Store: ObservableObject {
     func shiftReminder(_ id: UUID, minutes: Int) {
         guard let i = reminders.firstIndex(where: { $0.id == id }) else { return }
         reminders[i].minutes = (reminders[i].minutes + minutes + 1440) % 1440
+    }
+    /// Starts reminder alerts once. Unbundled (`make run`) there is no notification center: the feature stays off.
+    func startReminders() {
+        guard alerts == nil else { return }
+        guard ReminderAlerts.isBundled else { alertStatus = .unbundled; return }
+        let a = ReminderAlerts()
+        alerts = a
+        a.start(store: self)
+    }
+
+    /// Re-reads the system permission (a no-op unbundled).
+    func refreshAlertStatus() { alerts?.refreshStatus() }
+
+    /// The alerts that should be pending now. `now` is a parameter so tests can fix it.
+    func reminderPlan(now: Date = .now) -> [PlannedNotification] {
+        let e = entries(today)
+        return ReminderPlanner.plan(reminders: reminders, now: now, calendar: .current,
+                                    habitCount: habits.count,
+                                    leftToday: e.filter { !$0.isDone }.map { $0.habit.title },
+                                    todayComplete: isComplete(today), lastDate: endDate)
     }
     var activeReminders: [Reminder] { reminders.filter(\.isOn).sorted { $0.minutes < $1.minutes } }
 }
