@@ -25,7 +25,8 @@ enum Screenshots {
         write(Mock(scheme: .dark) { TrackerView() }.environmentObject(done), "\(dir)/celebration.png")
 
         let setup = Store.sample(); setup.preset = .custom; setup.showSetup = true
-        write(Mock(scheme: .light) { TrackerView() }.environmentObject(setup), "\(dir)/setup.png")
+        write(Mock(scheme: .light) { TrackerView() }.environmentObject(setup)
+            .environment(\.loginUIOverride, LoginUI.make(status: .enabled, error: nil)), "\(dir)/setup.png")   // login row as in the installed app
 
         let camera = Store.sample(); camera.cameraHabit = Habit.hard75[5].id
         write(Mock(scheme: .light) { TrackerView() }.environmentObject(camera), "\(dir)/camera.png")
