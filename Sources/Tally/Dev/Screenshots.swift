@@ -1,36 +1,33 @@
-// DEV TOOL — `make snapshots` renders the popover to PNG for design review.
-//   tracker.png        today, light + dark
-//   tracker-extra.png  celebration (dark) · editing a past day (light) · setup in Custom (dark)
+// DEV TOOL — `make screenshots` renders the README screenshots from sample data (nothing is read or saved).
 import SwiftUI
 import AppKit
 
 @MainActor
-enum Snapshot {
+enum Screenshots {
     static func run(to dir: String) {
         _ = NSApplication.shared
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 
-        let s = Store()
+        let today = Store.sample()
         write(HStack(alignment: .top, spacing: 0) {
             Mock(scheme: .light) { TrackerView() }
             Mock(scheme: .dark) { TrackerView() }
-        }.environmentObject(s), "\(dir)/tracker.png")
+        }.environmentObject(today), "\(dir)/today.png")
 
-        let done = Store()
-        for h in done.hardHabits {   // adjust() clamps to the goal, so +100 steps = done
-            if h.kind == .photo { done.capturePhoto(h.id) } else { done.adjust(h.id, 100) }
-        }
+        let past = Store.sample(); past.select(9)
+        write(Mock(scheme: .light) { TrackerView() }.environmentObject(past), "\(dir)/past-day.png")
+
+        let done = Store.sample()
+        for h in Habit.hard75 { if h.kind == .photo { done.capturePhoto(h.id) } else { done.adjust(h.id, 100) } }
         done.celebration = (done.today, .now)
         done.frozenCelebration = 0.55
+        write(Mock(scheme: .dark) { TrackerView() }.environmentObject(done), "\(dir)/celebration.png")
 
-        let past = Store(); past.select(9)
-        let setup = Store(); setup.preset = .custom; setup.showSetup = true
+        let setup = Store.sample(); setup.preset = .custom; setup.showSetup = true
+        write(Mock(scheme: .light) { TrackerView() }.environmentObject(setup), "\(dir)/setup.png")
 
-        write(HStack(alignment: .top, spacing: 0) {
-            Mock(scheme: .dark) { TrackerView() }.environmentObject(done)
-            Mock(scheme: .light) { TrackerView() }.environmentObject(past)
-            Mock(scheme: .dark) { TrackerView() }.environmentObject(setup)
-        }, "\(dir)/tracker-extra.png")
+        let confirm = Store.sample(); confirm.showSetup = true; confirm.pendingConfirm = .switchProgram(.custom)
+        write(Mock(scheme: .dark) { TrackerView() }.environmentObject(confirm), "\(dir)/new-challenge.png")
     }
 
     private static func write<V: View>(_ view: V, _ path: String) {

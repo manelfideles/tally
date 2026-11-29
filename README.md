@@ -1,10 +1,112 @@
-# Hard75 — 75-day habit tracker for the macOS menu bar
+<p align="center">
+  <img src="assets/logo.svg" alt="Tally" width="300">
+</p>
 
-```bash
-make run          # launch in the menu bar (click the flame at the top right)
-make snapshots    # render the popover to snapshots/*.png (light, dark, celebration, past day, setup)
+<p align="center"><b>A 75-day habit tracker that lives in your Mac's menu bar.</b><br>
+Run the 75 Hard challenge, or build your own set of habits. Everything stays on your Mac.</p>
+
+<p align="center">
+  <img src="docs/screenshots/today.png" alt="Tally in light and dark mode" width="900">
+</p>
+
+## What it does
+
+- **Lives in the menu bar.** Click the tally icon to see the whole challenge and today side by side. The icon shows today's progress (`2/6`) and your streak.
+- **Two programs.** *75 Hard challenge* uses the official rules. *Custom* lets you add, rename, and remove habits. A habit is a checkbox, a counter (for example 8 km or 2 L), or a photo.
+- **Rows fill up as you go.** Tap a checkbox, or use **−** / **+** on counters. Each row fills with the progress you made today.
+- **75 squares, coloured by mood.** Each finished day takes the colour of the mood you logged. On the hard days you finished anyway, the colour shows it.
+- **Forgot to log? Fix it later.** A missed log never resets the challenge. The day stays open until you complete it.
+- **A small celebration** plays when you complete a day.
+- **Progress photos** come from a file. Webcam capture is planned.
+- **International units.** Litres, kilometres, a 24-hour clock, and day-month dates.
+- **Light and dark mode.** Tally follows your system setting.
+
+## How it works
+
+### Today and the whole challenge
+
+The **left pane** shows the whole challenge: your streak, the 75 day squares, the days done and the days to go, the start and finish dates, and your reminders.
+The **right pane** shows one day: its habits, a progress bar, and your mood.
+
+| Square | Meaning |
+|---|---|
+| Solid colour | Day complete. The colour is the mood you logged that day. |
+| Faint colour with a dashed orange edge | A past day with something not logged. Click it to finish the log. |
+| Outline that fills from the centre | Today, in progress. |
+| Grey | A future day. |
+
+### Fix a past day
+
+Click any past square, use the **‹ ›** buttons, or press **← / →** to open that day. Then fix its logs.
+The **"N days to finish logging"** link takes you to the first open day. Your streak counts days in a row that are fully logged, so when you fix a day, your streak comes back.
+
+<p align="center"><img src="docs/screenshots/past-day.png" alt="Editing a past day" width="600"></p>
+
+### Complete the day
+
+<p align="center"><img src="docs/screenshots/celebration.png" alt="Day complete celebration" width="600"></p>
+
+### Setup
+
+Click **Setup** to choose the program, set the start date, edit habits (in *Custom*), and manage reminders.
+All the controls are large. Everything fits on one screen, so you never need to scroll.
+
+<p align="center"><img src="docs/screenshots/setup.png" alt="Setup" width="600"></p>
+
+Tally runs **one challenge at a time**. If you change the program or click **Start over**, Tally asks you to confirm first. Then it clears the logs and photos and starts day 1 today.
+
+<p align="center"><img src="docs/screenshots/new-challenge.png" alt="Confirm a new challenge" width="600"></p>
+
+## Your data
+
+All data stays on your Mac. Tally has no account, no cloud sync, and no network access.
+
+```
+~/Library/Application Support/Tally/
+├── data.json          your challenge: program, habits, reminders, daily logs
+├── data.backup.json   the previous save
+└── photos/            progress photos (JPEG, max 2048 px)
 ```
 
-Needs macOS 14+ and Swift 5.10+ (Command Line Tools are enough). Design history: NOTES.md.
+- Logs use the calendar date as their key. If you move the start date, your logs stay on the correct days.
+- Each day keeps a copy of the habits that applied on that day. If you edit or delete a habit, your past days do not change.
+- Tally saves half a second after each change, and again when you quit.
 
-Layout: `Sources/Hard75/` — `Store.swift` (model), `Theme.swift`, `Views/` (tracker, setup, components), `Dev/` (snapshot tool).
+## Build and run
+
+You need macOS 14 or later and Swift 5.10 or later. The Xcode Command Line Tools are enough; you do not need the full Xcode.
+
+```bash
+make install       # build Tally.app (release, with its icon) and copy it to ~/Applications
+make run           # or: run from source in debug mode
+```
+
+| Command | What it does |
+|---|---|
+| `make app` | Builds `build/Tally.app` |
+| `make selftest` | Checks save and load, photo compression, habit edits, and start over in a temporary folder |
+| `make screenshots` | Renders the images in `docs/screenshots/` from sample data |
+
+To keep your real data safe while you test, run with `TALLY_DATA_DIR=/some/folder make run`.
+
+## Roadmap
+
+- Reminder notifications (the times are saved, but no alerts yet)
+- Webcam capture for progress photos (the camera button is a placeholder for now)
+- Open at login
+
+## Project layout
+
+```
+Sources/Tally/
+├── Model.swift        habits, day logs, reminders, presets
+├── Storage.swift      local JSON + photo files
+├── Store.swift        app state, streaks, logging, autosave
+├── Theme.swift        the "Graphite" colours, light and dark
+├── Views/             tracker, setup, shared components
+└── Dev/               self-test and screenshot tools
+assets/                app icon and logo
+docs/                  screenshots and design notes
+```
+
+The history of the design, with three rounds of prototypes, is in [docs/design-notes.md](docs/design-notes.md).

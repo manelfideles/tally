@@ -23,7 +23,7 @@ struct SetupView: View {
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 16) {
                     section("Program") {
-                        dropdown(store.preset.rawValue, Preset.allCases.map(\.rawValue)) { store.preset = Preset(rawValue: $0) ?? .custom }
+                        dropdown(store.preset.rawValue, Preset.allCases.map(\.rawValue)) { store.requestProgram(Preset(rawValue: $0) ?? .custom) }
                     }
                     section("Challenge") {
                         VStack(spacing: 6) {
@@ -37,6 +37,15 @@ struct SetupView: View {
                                 Spacer()
                                 Text("\(store.endDate.dayMonth) · \(store.totalDays) days").font(theme.f(13, .semibold))
                             }
+                            Button { store.requestStartOver() } label: {
+                                Label("Start over", systemImage: "arrow.counterclockwise")
+                                    .font(theme.f(13, .semibold)).foregroundStyle(theme.danger)
+                                    .frame(maxWidth: .infinity, minHeight: 32)
+                                    .background(RoundedRectangle(cornerRadius: theme.radius, style: .continuous).stroke(theme.danger.opacity(0.5)))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, 2)
                         }
                     }
                     section("Reminders") {
@@ -49,7 +58,7 @@ struct SetupView: View {
                                                 .font(.system(size: 13)).frame(width: 30, height: 30)
                                                 .foregroundStyle(r.isOn ? theme.accent : theme.muted)
                                         }.buttonStyle(.plain)
-                                        stepper(r.time.hm, width: 52) { store.shiftReminder(r.id, minutes: $0 * 15) }
+                                        stepper(r.timeText, width: 52) { store.shiftReminder(r.id, minutes: $0 * 15) }
                                         Spacer()
                                         remove { store.removeReminder(r.id) }
                                     }
@@ -67,7 +76,7 @@ struct SetupView: View {
                     if store.preset == .hard75 {
                         section("Habits · fixed rules") {
                             VStack(spacing: 0) {
-                                ForEach(store.hardHabits) { h in
+                                ForEach(Habit.hard75) { h in
                                     HStack {
                                         Text(h.title).font(theme.f(13, .medium))
                                         Spacer()

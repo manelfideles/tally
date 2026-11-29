@@ -1,4 +1,6 @@
-# 75 Hard menu bar tracker — design prototype
+# Tally — design notes
+
+_The app started as "Hard75" and was renamed Tally on 2026-11-29._
 
 **Question:** What should the menu bar popover look like?
 It must show a simple daily to-do list, today's progress, and total 75-day progress.
@@ -68,6 +70,10 @@ Final tweaks applied with the winner:
   "N days to finish logging" jumps to the first open day. The streak counts consecutive fully logged days, so backfilling restores it.
 - Colours more vivid (accent, mood scale, flame), with the accent used in the same places as before.
 
-## Next
+## Persistence decisions (2026-11-29)
 
-Data persistence (in-memory today).
+- Local JSON (`data.json` + `data.backup.json`) and JPEG photos in `~/Library/Application Support/Tally/`. No database, no network.
+- One challenge at a time. Switching program or "Start over" asks for confirmation, then clears logs and photos and starts day 1 today.
+- Photos compressed: long edge ≤ 2048 px, JPEG quality 0.8.
+- No export for now.
+- Logs keyed by calendar date. Each day stores a copy of its habits, so editing or deleting a habit never changes past days.

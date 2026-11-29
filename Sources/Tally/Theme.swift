@@ -11,6 +11,7 @@ struct Theme {
     var accent: Color
     var onAccent: Color
     var flame: Color
+    var danger: Color = rgb(0xE5484D)
     var moods: [Color]           // 1 (awful) ... 5 (great)
     var font: Font.Design = .default
     var radius: CGFloat = 10

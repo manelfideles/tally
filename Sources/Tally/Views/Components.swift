@@ -227,3 +227,78 @@ private struct CelebrationOverlay: ViewModifier {
         }
     }
 }
+
+// MARK: - Confirmation (in the popover, so it never loses focus)
+
+struct ConfirmCard: View {
+    @EnvironmentObject var store: Store
+    let pending: PendingConfirm
+    var theme: Theme
+
+    private var title: String {
+        switch pending {
+        case .switchProgram(let p): "Switch to \(p.rawValue)?"
+        case .startOver: "Start over?"
+        }
+    }
+    private var action: String {
+        switch pending {
+        case .switchProgram: "Switch program"
+        case .startOver: "Start over"
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.black.opacity(0.35))
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 22)).foregroundStyle(theme.danger)
+                Text(title).font(theme.f(16, .bold))
+                Text("Tally runs one challenge at a time. This ends your current challenge (day \(store.today), \(store.completedDays) days done) and deletes its logs and photos. Day 1 starts today.")
+                    .font(theme.f(12)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button { store.cancelConfirm() } label: {
+                        Text("Cancel").font(theme.f(13, .semibold)).frame(maxWidth: .infinity, minHeight: 32)
+                            .background(RoundedRectangle(cornerRadius: theme.radius, style: .continuous).fill(theme.card))
+                    }
+                    .buttonStyle(.plain)
+                    Button { store.confirm() } label: {
+                        Text(action).font(theme.f(13, .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 32)
+                            .background(RoundedRectangle(cornerRadius: theme.radius, style: .continuous).fill(theme.danger))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 4)
+            }
+            .foregroundStyle(theme.text)
+            .padding(18)
+            .frame(width: 320)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(theme.bg).shadow(color: .black.opacity(0.3), radius: 16, y: 6))
+        }
+    }
+}
+
+// MARK: - Menu bar glyph (the app icon's tally marks + check, as a template image)
+
+enum TallyGlyph {
+    static let image: NSImage = {
+        let size: CGFloat = 16
+        let img = NSImage(size: NSSize(width: size, height: size), flipped: true) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            // icon.svg content box ≈ x 120…400, y 130…380 → fit into 16 pt
+            let k = size / 280
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: (x - 120) * k, y: (y - 128) * k + 0.5) }
+            ctx.setLineCap(.round); ctx.setLineJoin(.round)
+            ctx.setStrokeColor(NSColor.black.cgColor)
+            ctx.setLineWidth(34 * k)
+            for x in [172.0, 228, 284, 340] { ctx.move(to: p(x, 148)); ctx.addLine(to: p(x, 364)) }
+            ctx.strokePath()
+            func check() { ctx.move(to: p(134, 278)); ctx.addLine(to: p(204, 340)); ctx.addLine(to: p(384, 178)) }
+            ctx.setBlendMode(.clear); ctx.setLineWidth(74 * k); check(); ctx.strokePath()
+            ctx.setBlendMode(.normal); ctx.setLineWidth(38 * k); check(); ctx.strokePath()
+            return true
+        }
+        img.isTemplate = true
+        return img
+    }()
+}

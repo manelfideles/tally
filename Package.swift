@@ -2,9 +2,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "Hard75",
+    name: "Tally",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "Hard75", path: "Sources/Hard75")
+        .executableTarget(name: "Tally", path: "Sources/Tally")
     ]
 )

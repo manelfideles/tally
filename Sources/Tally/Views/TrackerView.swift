@@ -13,6 +13,7 @@ struct TrackerView: View {
         }
         .foregroundStyle(theme.text)
         .background(theme.bg)
+        .overlay { if let c = store.pendingConfirm { ConfirmCard(pending: c, theme: theme) } }
         .celebrationOverlay(theme)
     }
 
@@ -65,7 +66,7 @@ struct TrackerView: View {
                 Text("REMINDERS").font(.system(size: 9, weight: .semibold)).tracking(1.4).foregroundStyle(theme.muted)
                 ForEach(store.activeReminders) { r in
                     HStack(spacing: 8) {
-                        Text(r.time.hm).font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                        Text(r.timeText).font(.system(size: 11, weight: .semibold)).monospacedDigit()
                         Text(r.label).font(.system(size: 11)).foregroundStyle(theme.muted).lineLimit(1)
                     }
                 }

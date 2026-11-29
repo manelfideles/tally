@@ -5,11 +5,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)   // menu bar only, no Dock icon
     }
+    func applicationWillTerminate(_ notification: Notification) {
+        Store.live.save()
+    }
 }
 
-struct Hard75App: App {
+struct TallyApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    @StateObject private var store = Store()
+    @StateObject private var store = Store.live
 
     var body: some Scene {
         MenuBarExtra {
@@ -21,13 +24,13 @@ struct Hard75App: App {
     }
 }
 
-/// Menu bar text: streak · today's done/total.
+/// Menu bar: tally glyph, today's done/total, streak.
 struct MenuBarLabel: View {
     @EnvironmentObject var store: Store
     var body: some View {
         HStack {
-            Image(systemName: "flame.fill")
-            Text("\(store.streak) · \(store.doneCount(store.today))/\(store.habits.count)")
+            Image(nsImage: TallyGlyph.image)
+            Text("\(store.doneCount(store.today))/\(store.habits.count)  \(Image(systemName: "flame.fill"))\(store.streak)")
         }
     }
 }
