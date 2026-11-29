@@ -25,7 +25,10 @@ with a height budget of 720 pt at width 600.
 - `.requiresApproval` counts as "on" (the item is registered), shows a hint and an "Open Login Items" button.
 - Errors from register/unregister show as one inline line. The error replaces the hint, so there is one text slot
   and the height budget holds.
-- The row sits in the Challenge section of the left column. A new section would cost about 36 pt more.
+- The row sits in a "General" section at the foot of the **right** column. It first went into the left column's
+  Challenge section, but once merged with TALLY-2 the worst real state (alerts denied + login approval error)
+  measured 752 pt, over the 720 pt budget. The right column is the shorter one, so there the row and its hints
+  add no height: the same worst state measures 642 pt (epic integration check in `Dev/LoginSelfTest.swift`).
 
 ## Consequences
 - No persisted flag, so no drift from the real state. The state can change outside the app, so Tally re-reads it.

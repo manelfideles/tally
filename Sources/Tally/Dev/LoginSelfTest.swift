@@ -69,6 +69,22 @@ enum LoginSelfTest {
         let long = LoginItem.errorText(NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: String(repeating: "word ", count: 40)]))
         check(long.count <= 70 && long.hasSuffix("…"), "login error text is cut to 70 characters (\(long.count))")
 
+        // 6. Epic integration: the worst real combination in the installed app —
+        //    reminder alerts denied (TALLY-2 hint) AND login approval needed with an error (TALLY-4).
+        let worstLogin = LoginUI.make(status: .requiresApproval, error: LoginItem.errorText(
+            NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: String(repeating: "word ", count: 40)])))
+        for scheme in [ColorScheme.light, .dark] {
+            let store = Store.sample()
+            store.preset = .custom
+            store.alertStatus = .denied
+            let r = ImageRenderer(content: SetupView(theme: .graphite(scheme)).environmentObject(store)
+                .environment(\.colorScheme, scheme).environment(\.loginUIOverride, worstLogin)
+                .environment(\.staticRender, true))
+            r.scale = 1
+            let h = r.cgImage?.height ?? 0
+            check(h > 300 && h <= 720, "Setup fits in \(h) pt with alerts denied + login approval error (\(scheme))")
+        }
+
         // 5. Height guard: Setup never scrolls, so every state must fit in 720 pt.
         let longError = LoginItem.errorText(NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: String(repeating: "word ", count: 40)]))
         let states: [(String, LoginUI)] = [

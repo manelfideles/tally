@@ -37,7 +37,6 @@ struct SetupView: View {
                                 Spacer()
                                 Text("\(store.endDate.dayMonth) · \(store.totalDays) days").font(theme.f(13, .semibold))
                             }
-                            LoginItemRow(theme: theme)
                             Button { store.requestStartOver() } label: {
                                 Label("Start over", systemImage: "arrow.counterclockwise")
                                     .font(theme.f(13, .semibold)).foregroundStyle(theme.danger)
@@ -99,6 +98,9 @@ struct SetupView: View {
                             }
                         }
                     }
+                    // In the right column: it is the shorter one, so this row and its hints add no height.
+                    section("General") { LoginItemRow(theme: theme) }
+                        .padding(.top, 8)
                 }
                 .frame(maxWidth: .infinity)
             }
