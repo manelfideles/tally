@@ -1,0 +1,60 @@
+// DEV TOOL — selftest checks for Open at login. Never touches SMAppService.
+import SwiftUI
+
+private final class FakeLoginService: LoginService {
+    var status: LoginStatus
+    var statusAfterRegister: LoginStatus?
+    var registerError: Error?
+    var registers = 0, unregisters = 0
+    init(_ s: LoginStatus) { status = s }
+    func register() throws {
+        registers += 1
+        if let registerError { throw registerError }
+        status = statusAfterRegister ?? .enabled
+    }
+    func unregister() throws { unregisters += 1; status = .disabled }
+}
+
+@MainActor
+enum LoginSelfTest {
+    static func run(_ check: (Bool, String) -> Void) {
+        // 1. State to UI mapping.
+        func ui(_ s: LoginStatus) -> LoginUI { LoginUI.make(status: s, error: nil) }
+        let rows: [(LoginStatus, Bool, Bool, String?, Bool)] = [
+            (.enabled, true, true, nil, false),
+            (.disabled, false, true, nil, false),
+            (.requiresApproval, true, true, "Allow Tally in Login Items to finish.", true),
+            (.notFound, false, true, "macOS can't find Tally. Open it from ~/Applications.", false),
+            (.unbundled, false, false, "Install Tally.app (make install) to enable.", false),
+        ]
+        for (s, on, en, msg, btn) in rows {
+            let u = ui(s)
+            check(u.isOn == on && u.isEnabled == en && u.message == msg && u.showsButton == btn && !u.messageIsError, "login row \(s)")
+        }
+        let e = LoginUI.make(status: .requiresApproval, error: "x")
+        check(e.message == "x" && e.messageIsError && e.showsButton, "login error replaces the hint, button stays")
+
+        // 2. Model with a fake service.
+        func model(_ s: LoginStatus) -> (LoginItem, FakeLoginService) { let f = FakeLoginService(s); return (LoginItem(service: f), f) }
+        var (m, f) = model(.disabled)
+        m.setEnabled(true)
+        check(f.registers == 1 && m.status == .enabled, "login: disabled + on registers once")
+        (m, f) = model(.enabled); m.setEnabled(true)
+        check(f.registers == 0 && f.unregisters == 0, "login: enabled + on does nothing")
+        (m, f) = model(.enabled); m.setEnabled(false)
+        check(f.unregisters == 1 && m.status == .disabled, "login: enabled + off unregisters once")
+        (m, f) = model(.disabled); m.setEnabled(false)
+        check(f.registers == 0 && f.unregisters == 0, "login: disabled + off does nothing")
+        (m, f) = model(.disabled)
+        f.registerError = NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: "Nope."])
+        m.setEnabled(true)
+        check(m.error?.hasPrefix("Couldn't change it") == true && m.status == f.status && m.status == .disabled, "login: failed register sets error, status re-read")
+        m.refresh()
+        check(m.error == nil, "login: refresh clears the error")
+        (m, f) = model(.disabled); f.statusAfterRegister = .requiresApproval; m.setEnabled(true)
+        check(m.status == .requiresApproval, "login: status follows the system after register")
+        let u = LoginItem(service: UnbundledLoginService())
+        u.setEnabled(true)
+        check(UnbundledLoginService().status == .unbundled && u.status == .unbundled && u.error == nil, "login: unbundled stays off, no error")
+    }
+}

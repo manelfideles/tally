@@ -37,6 +37,7 @@ struct SetupView: View {
                                 Spacer()
                                 Text("\(store.endDate.dayMonth) · \(store.totalDays) days").font(theme.f(13, .semibold))
                             }
+                            LoginItemRow(theme: theme)
                             Button { store.requestStartOver() } label: {
                                 Label("Start over", systemImage: "arrow.counterclockwise")
                                     .font(theme.f(13, .semibold)).foregroundStyle(theme.danger)
