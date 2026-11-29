@@ -80,6 +80,9 @@ protocol CaptureSource: AnyObject {
     func requestSnapshot()                              // ONE still, answered with .frame or .failed
 }
 
+/// Calls `beat` once per second until the returned closure runs. Real: a main run-loop Timer. Test: keeps `beat` and calls it by hand.
+typealias CountdownClock = (_ beat: @escaping () -> Void) -> () -> Void
+
 /// Owns the camera card's state. Threading: everything here is main-confined (`phase`, `captured`, `countdown`,
 /// `wanted`, `countdownState` and the countdown timer). The source delivers its events on main.
 /// Not `@MainActor`: kept as it was when the AV delegate lived here.
@@ -92,12 +95,14 @@ final class CameraController: ObservableObject, @unchecked Sendable {
     var previewSession: AVCaptureSession? { source.previewSession }
 
     private let source: CaptureSource
+    private let clock: CountdownClock
     private var wanted = false            // main
     private var countdownState: Countdown? // main
-    private var countdownTimer: Timer?    // main
+    private var stopBeats: (() -> Void)?  // main
 
-    init(source: CaptureSource = AVFoundationSource()) {
+    init(source: CaptureSource = AVFoundationSource(), clock: @escaping CountdownClock = CameraController.systemClock) {
         self.source = source
+        self.clock = clock
         source.onEvent = { [weak self] in self?.handle($0) }
     }
 
@@ -140,21 +145,25 @@ final class CameraController: ObservableObject, @unchecked Sendable {
         guard seconds > 0 else { take(); return }
         countdownState = Countdown(seconds: seconds)
         countdown = seconds
-        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tickCountdown() }
+        stopBeats = clock { [weak self] in self?.tickCountdown() }
+    }
+
+    static func systemClock(_ beat: @escaping () -> Void) -> () -> Void {
+        let t = Timer(timeInterval: 1, repeats: true) { _ in beat() }
         RunLoop.main.add(t, forMode: .common)
-        countdownTimer = t
+        return { t.invalidate() }
     }
 
     /// Idempotent. Stops a running countdown. No photo is taken.
     func cancelCountdown() {
-        countdownTimer?.invalidate()
-        countdownTimer = nil
+        stopBeats?()
+        stopBeats = nil
         countdownState = nil
         countdown = nil
     }
 
-    /// One second passed. Internal so the selftest can drive it without waiting.
-    func tickCountdown() {
+    /// One second passed.
+    private func tickCountdown() {
         guard wanted, phase == .live, var state = countdownState else { cancelCountdown(); return }
         let fire = state.tick()
         countdownState = state

@@ -19,6 +19,13 @@ private final class FakeCaptureSource: CaptureSource {
     func answerAccess(_ granted: Bool) { pendingAccess?(granted); pendingAccess = nil }
 }
 
+/// A clock the test beats by hand. It keeps the last `beat`, so a stray or late beat can be played after cancel.
+private final class FakeClock {
+    var beat: (() -> Void)?
+    var starts = 0, cancels = 0
+    func make(_ b: @escaping () -> Void) -> () -> Void { starts += 1; beat = b; return { [self] in cancels += 1 } }
+}
+
 @MainActor
 enum CameraSelfTest {
     static func run(_ check: (Bool, String) -> Void) {
@@ -140,11 +147,11 @@ enum CameraSelfTest {
         check(fires == [false, false, true, false] && cd.remaining == 0, "countdown fires once at 0, never early, never twice")
         var zero = Countdown(seconds: 0)
         check(!zero.tick() && zero.remaining == 0 && Countdown(seconds: -4).remaining == 0, "countdown of 0 or less never fires")
-        struct Rig { let cam: CameraController; let fake: FakeCaptureSource }
-        func rig(_ inputs: CameraGateInputs? = nil) -> Rig {   // a new fake and a controller wired to it
-            let fake = FakeCaptureSource()
+        struct Rig { let cam: CameraController; let fake: FakeCaptureSource; let clock: FakeClock }
+        func rig(_ inputs: CameraGateInputs? = nil) -> Rig {   // a new fake and clock, and a controller wired to them
+            let fake = FakeCaptureSource(), clock = FakeClock()
             if let inputs { fake.inputs = inputs }
-            return Rig(cam: CameraController(source: fake), fake: fake)
+            return Rig(cam: CameraController(source: fake, clock: clock.make), fake: fake, clock: clock)
         }
         func liveRig() -> Rig {                                // started and answered ready: phase == .live
             let r = rig()
@@ -165,33 +172,42 @@ enum CameraSelfTest {
         check(r.cam.countdown == 3, "take(after:) starts the countdown at the chosen seconds")
         r.cam.take(after: 10)
         check(r.cam.countdown == 3, "a second Take during a countdown does not restart it")
-        r.cam.tickCountdown()
+        r.clock.beat?()
         check(r.cam.countdown == 2 && r.fake.snapshotRequests == 0, "countdown shows 2 and takes no photo early")
         r.cam.cancelCountdown()
         check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "Cancel timer stops the countdown and takes no photo")
         r.cam.cancelCountdown()
         check(r.cam.countdown == nil, "cancelling twice is safe")
         r.cam.take(after: 2)
-        r.cam.tickCountdown(); r.cam.tickCountdown()
+        r.clock.beat?(); r.clock.beat?()
         check(r.cam.countdown == nil && r.fake.snapshotRequests == 1, "the photo is taken when the countdown reaches 0")
-        r.cam.tickCountdown()
+        r.clock.beat?()
         check(r.cam.countdown == nil, "a stray tick after the photo does nothing")
         r = liveRig()
         r.cam.take(after: 3)
         r.cam.stop()
         check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "stop (Cancel, Esc, popover close) cancels the countdown, no photo")
-        r.cam.tickCountdown()
+        r.clock.beat?()
         check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "a late tick after stop takes no photo")
         r.cam.take()
         check(r.fake.snapshotRequests == 0, "take() after stop leaves no snapshot request behind")
         r = liveRig()
         r.cam.take(after: 3)
         r.fake.emit(.failed)
-        r.cam.tickCountdown()
+        r.clock.beat?()
         check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "countdown ends if the camera leaves the live phase")
         r = liveRig()
         r.cam.take(after: 0)
         check(r.cam.countdown == nil && r.fake.snapshotRequests == 1, "timer Off takes the photo at once")
+        let realFake = FakeCaptureSource()
+        let realCam = CameraController(source: realFake)   // default clock: a real Timer on the main run loop
+        realCam.start(); realFake.emit(.ready)
+        realCam.take(after: 3)
+        let deadline = Date().addingTimeInterval(2.5)
+        while realCam.countdown == 3 && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        check(realCam.countdown != nil && realCam.countdown! < 3, "the real clock ticks the countdown down")
+        realCam.stop()
+        check(realCam.countdown == nil, "the real clock stops when the countdown is cancelled")
 
         // 5. Camera card layout: same height with and without a countdown.
         func cardHeight(_ countdown: Int?, _ scheme: ColorScheme) -> Int {
