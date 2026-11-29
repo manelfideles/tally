@@ -78,17 +78,16 @@ protocol CaptureSource: AnyObject {
     func start()                                        // idempotent; answers with .ready or .failed
     func stop()                                         // idempotent; clears a waiting snapshot request; stops the session
     func requestSnapshot()                              // ONE still, answered with .frame or .failed
-    var snapshotRequested: Bool { get }                 // TRANSITIONAL — removed in S2
 }
 
 /// Owns the camera card's state. Threading: everything here is main-confined (`phase`, `captured`, `countdown`,
 /// `wanted`, `countdownState` and the countdown timer). The source delivers its events on main.
 /// Not `@MainActor`: kept as it was when the AV delegate lived here.
 final class CameraController: ObservableObject, @unchecked Sendable {
-    @Published var phase: CameraPhase = .requesting
-    @Published var captured: NSImage?
+    @Published private(set) var phase: CameraPhase = .requesting
+    @Published private(set) var captured: NSImage?
     /// Seconds left on the self-timer. `nil` when no countdown runs.
-    @Published var countdown: Int?
+    @Published private(set) var countdown: Int?
 
     var previewSession: AVCaptureSession? { source.previewSession }
 
@@ -134,9 +133,6 @@ final class CameraController: ObservableObject, @unchecked Sendable {
         guard wanted, phase == .live else { return }
         source.requestSnapshot()
     }
-
-    /// For the selftest: whether a snapshot is waiting for the next frame. Blocks until the queue is idle.
-    var snapshotRequested: Bool { source.snapshotRequested }
 
     /// Starts the self-timer, then takes the photo at 0. `seconds <= 0` takes the photo now. Call on main.
     func take(after seconds: Int) {

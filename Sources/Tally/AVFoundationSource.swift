@@ -51,9 +51,6 @@ final class AVFoundationSource: NSObject, CaptureSource, AVCaptureVideoDataOutpu
         queue.async { self.wantsSnapshot = true }
     }
 
-    /// For the selftest: whether a snapshot is waiting for the next frame. Blocks until the queue is idle.
-    var snapshotRequested: Bool { queue.sync { wantsSnapshot } }   // TRANSITIONAL — removed in S2
-
     func start() {
         queue.async {
             if !self.configured {

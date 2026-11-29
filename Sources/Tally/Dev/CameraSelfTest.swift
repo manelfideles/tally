@@ -3,6 +3,22 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
+/// A camera that does nothing on its own. The test plays its events by hand, in the order it wants.
+private final class FakeCaptureSource: CaptureSource {
+    var onEvent: ((CaptureEvent) -> Void)?
+    var previewSession: AVCaptureSession? { nil }
+    var inputs = CameraGateInputs(bundled: true, status: .authorized, hasDevice: true)   // default: go
+    var starts = 0, stops = 0, snapshotRequests = 0, gateReads = 0, accessRequests = 0
+    var pendingAccess: ((Bool) -> Void)?
+    func gateInputs() -> CameraGateInputs { gateReads += 1; return inputs }
+    func requestAccess(_ completion: @escaping (Bool) -> Void) { accessRequests += 1; pendingAccess = completion }
+    func start() { starts += 1 }
+    func stop() { stops += 1 }
+    func requestSnapshot() { snapshotRequests += 1 }
+    func emit(_ e: CaptureEvent) { onEvent?(e) }            // the test plays the adapter's hop: main, synchronous
+    func answerAccess(_ granted: Bool) { pendingAccess?(granted); pendingAccess = nil }
+}
+
 @MainActor
 enum CameraSelfTest {
     static func run(_ check: (Bool, String) -> Void) {
@@ -124,6 +140,18 @@ enum CameraSelfTest {
         check(fires == [false, false, true, false] && cd.remaining == 0, "countdown fires once at 0, never early, never twice")
         var zero = Countdown(seconds: 0)
         check(!zero.tick() && zero.remaining == 0 && Countdown(seconds: -4).remaining == 0, "countdown of 0 or less never fires")
+        struct Rig { let cam: CameraController; let fake: FakeCaptureSource }
+        func rig(_ inputs: CameraGateInputs? = nil) -> Rig {   // a new fake and a controller wired to it
+            let fake = FakeCaptureSource()
+            if let inputs { fake.inputs = inputs }
+            return Rig(cam: CameraController(source: fake), fake: fake)
+        }
+        func liveRig() -> Rig {                                // started and answered ready: phase == .live
+            let r = rig()
+            r.cam.start()
+            r.fake.emit(.ready)
+            return r
+        }
         let cam = CameraController()
         cam.take(after: 3)
         check(cam.countdown == nil, "take(after:) does nothing when the camera is not live")
@@ -131,39 +159,39 @@ enum CameraSelfTest {
         check(cam.phase == .unbundled, "(setup) controller starts without touching the camera")
         cam.take(after: 3)
         check(cam.countdown == nil, "take(after:) does nothing in a phase that is not live")
-        cam.phase = .live
-        cam.take(after: 3)
-        check(cam.countdown == 3, "take(after:) starts the countdown at the chosen seconds")
-        cam.take(after: 10)
-        check(cam.countdown == 3, "a second Take during a countdown does not restart it")
-        cam.tickCountdown()
-        check(cam.countdown == 2 && !cam.snapshotRequested, "countdown shows 2 and takes no photo early")
-        cam.cancelCountdown()
-        check(cam.countdown == nil && !cam.snapshotRequested, "Cancel timer stops the countdown and takes no photo")
-        cam.cancelCountdown()
-        check(cam.countdown == nil, "cancelling twice is safe")
-        cam.take(after: 2)
-        cam.tickCountdown(); cam.tickCountdown()
-        check(cam.countdown == nil && cam.snapshotRequested, "the photo is taken when the countdown reaches 0")
-        cam.tickCountdown()
-        check(cam.countdown == nil, "a stray tick after the photo does nothing")
-        cam.stop(); cam.start(); cam.phase = .live
-        cam.take(after: 3)
         cam.stop()
-        check(cam.countdown == nil && !cam.snapshotRequested, "stop (Cancel, Esc, popover close) cancels the countdown, no photo")
-        cam.tickCountdown()
-        check(cam.countdown == nil && !cam.snapshotRequested, "a late tick after stop takes no photo")
-        cam.take()
-        check(!cam.snapshotRequested, "take() after stop leaves no snapshot request behind")
-        cam.start(); cam.phase = .live
-        cam.take(after: 3)
-        cam.phase = .captured
-        cam.tickCountdown()
-        check(cam.countdown == nil && !cam.snapshotRequested, "countdown ends if the camera leaves the live phase")
-        cam.start(); cam.phase = .live
-        cam.take(after: 0)
-        check(cam.countdown == nil && cam.snapshotRequested, "timer Off takes the photo at once")
-        cam.stop()
+        var r = liveRig()
+        r.cam.take(after: 3)
+        check(r.cam.countdown == 3, "take(after:) starts the countdown at the chosen seconds")
+        r.cam.take(after: 10)
+        check(r.cam.countdown == 3, "a second Take during a countdown does not restart it")
+        r.cam.tickCountdown()
+        check(r.cam.countdown == 2 && r.fake.snapshotRequests == 0, "countdown shows 2 and takes no photo early")
+        r.cam.cancelCountdown()
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "Cancel timer stops the countdown and takes no photo")
+        r.cam.cancelCountdown()
+        check(r.cam.countdown == nil, "cancelling twice is safe")
+        r.cam.take(after: 2)
+        r.cam.tickCountdown(); r.cam.tickCountdown()
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 1, "the photo is taken when the countdown reaches 0")
+        r.cam.tickCountdown()
+        check(r.cam.countdown == nil, "a stray tick after the photo does nothing")
+        r = liveRig()
+        r.cam.take(after: 3)
+        r.cam.stop()
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "stop (Cancel, Esc, popover close) cancels the countdown, no photo")
+        r.cam.tickCountdown()
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "a late tick after stop takes no photo")
+        r.cam.take()
+        check(r.fake.snapshotRequests == 0, "take() after stop leaves no snapshot request behind")
+        r = liveRig()
+        r.cam.take(after: 3)
+        r.fake.emit(.failed)
+        r.cam.tickCountdown()
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "countdown ends if the camera leaves the live phase")
+        r = liveRig()
+        r.cam.take(after: 0)
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 1, "timer Off takes the photo at once")
 
         // 5. Camera card layout: same height with and without a countdown.
         func cardHeight(_ countdown: Int?, _ scheme: ColorScheme) -> Int {
