@@ -1,4 +1,5 @@
 import SwiftUI
+import ServiceManagement
 
 /// Open-at-login state. The system is the only source of truth: nothing is saved in data.json.
 enum LoginStatus: Equatable { case enabled, disabled, requiresApproval, notFound, unbundled }
@@ -15,6 +16,13 @@ struct UnbundledLoginService: LoginService {
     var status: LoginStatus { .unbundled }
     func register() throws {}
     func unregister() throws {}
+}
+
+/// The only code that names SMAppService.mainApp. Never created in an unbundled binary.
+struct SystemLoginService: LoginService {
+    var status: LoginStatus { LoginItem.login(from: SMAppService.mainApp.status) }
+    func register() throws { try SMAppService.mainApp.register() }
+    func unregister() throws { try SMAppService.mainApp.unregister() }
 }
 
 /// What the row shows for one state. Pure, so selftest can check every row.
@@ -49,7 +57,8 @@ struct LoginUI: Equatable {
 
 @MainActor
 final class LoginItem: ObservableObject {
-    static let shared = LoginItem(service: UnbundledLoginService())
+    /// No bundle id means a bare binary: use the safe service, so SMAppService.mainApp is never evaluated.
+    static let shared = LoginItem(service: Bundle.main.bundleIdentifier == nil ? UnbundledLoginService() : SystemLoginService())
 
     private let service: LoginService
     @Published private(set) var status: LoginStatus
@@ -80,7 +89,18 @@ final class LoginItem: ObservableObject {
         status = service.status
     }
 
-    func openLoginItems() {}
+    func openLoginItems() { SMAppService.openSystemSettingsLoginItems() }
+
+    /// Pure mapping from the system enum.
+    nonisolated static func login(from s: SMAppService.Status) -> LoginStatus {
+        switch s {
+        case .enabled: return .enabled
+        case .notRegistered: return .disabled
+        case .requiresApproval: return .requiresApproval
+        case .notFound: return .notFound
+        @unknown default: return .notFound
+        }
+    }
 
     /// One short line. The whole string is at most 70 characters.
     static func errorText(_ e: Error) -> String {

@@ -43,6 +43,9 @@ struct LoginItemRow: View {
             }
         }
         .onAppear { if !isStatic { login.refresh() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if !isStatic { login.refresh() }
+        }
     }
 }
 

@@ -56,5 +56,17 @@ enum LoginSelfTest {
         let u = LoginItem(service: UnbundledLoginService())
         u.setEnabled(true)
         check(UnbundledLoginService().status == .unbundled && u.status == .unbundled && u.error == nil, "login: unbundled stays off, no error")
+
+        // 3. System status mapping (enum values only; SMAppService.mainApp is never read).
+        check(LoginItem.login(from: .enabled) == .enabled, "login map: enabled")
+        check(LoginItem.login(from: .notRegistered) == .disabled, "login map: notRegistered -> disabled")
+        check(LoginItem.login(from: .requiresApproval) == .requiresApproval, "login map: requiresApproval")
+        check(LoginItem.login(from: .notFound) == .notFound, "login map: notFound")
+
+        // 4. Error text.
+        let short = LoginItem.errorText(NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: "Bad   thing.\n"]))
+        check(short == "Couldn't change it: Bad thing", "login error text is collapsed and trimmed")
+        let long = LoginItem.errorText(NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: String(repeating: "word ", count: 40)]))
+        check(long.count <= 70 && long.hasSuffix("…"), "login error text is cut to 70 characters (\(long.count))")
     }
 }
