@@ -1,5 +1,6 @@
 // DEV TOOL — `make selftest` checks persistence end to end in a temporary folder.
 import AppKit
+import SwiftUI
 
 @MainActor
 enum SelfTest {
@@ -144,6 +145,25 @@ enum SelfTest {
         let u = Store(storage: nil)
         u.startReminders()
         check(!ReminderAlerts.isBundled && u.alertStatus == .unbundled, "reminder pipeline: startReminders is a no-op unbundled")
+
+        // Setup must never scroll: measure its rendered height in each alert state, light and dark.
+        func setupHeight(_ status: AlertStatus, _ scheme: ColorScheme) -> Int {
+            let st = Store(storage: nil)
+            st.preset = .custom
+            st.alertStatus = status
+            let r = ImageRenderer(content: SetupView(theme: .graphite(scheme)).environmentObject(st)
+                .environment(\.staticRender, true).environment(\.colorScheme, scheme))
+            r.scale = 1
+            return r.cgImage?.height ?? 0
+        }
+        var hs: [AlertStatus: [Int]] = [:]
+        for st in [AlertStatus.authorized, .denied, .unbundled, .notDetermined, .unknown] { hs[st] = [setupHeight(st, .light), setupHeight(st, .dark)] }
+        let worst = hs.values.flatMap { $0 }.max() ?? 0
+        let summary = "(authorized \(hs[.authorized]!), denied \(hs[.denied]!), unbundled \(hs[.unbundled]!))"
+        check(worst > 0 && worst <= 720, "setup layout: alert hints fit in <= 720 pt \(summary)")
+        check(hs[.denied]!.indices.allSatisfy { hs[.denied]![$0] - hs[.authorized]![$0] <= 56 }
+              && hs[.unbundled]!.indices.allSatisfy { hs[.unbundled]![$0] - hs[.authorized]![$0] <= 56 }, "setup layout: hint adds at most 56 pt")
+        check(hs[.authorized] == hs[.notDetermined] && hs[.authorized] == hs[.unknown], "setup layout: no hint when authorized or undetermined")
 
         print(ok ? "selftest passed" : "selftest FAILED")
         return ok
