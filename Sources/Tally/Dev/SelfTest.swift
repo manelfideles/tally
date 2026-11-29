@@ -141,6 +141,10 @@ enum SelfTest {
         check(AlertStatus.from(.authorized) == .authorized && AlertStatus.from(.denied) == .denied
               && AlertStatus.from(.notDetermined) == .notDetermined && AlertStatus.from(.provisional) == .authorized, "alert status: system status maps")
 
+        let u = Store(storage: nil)
+        u.startReminders()
+        check(!ReminderAlerts.isBundled && u.alertStatus == .unbundled, "reminder pipeline: startReminders is a no-op unbundled")
+
         print(ok ? "selftest passed" : "selftest FAILED")
         return ok
     }
