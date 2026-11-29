@@ -11,6 +11,7 @@ enum SelfTest {
         defer { try? FileManager.default.removeItem(at: dir) }
         var ok = true
         func check(_ cond: Bool, _ msg: String) { print(cond ? "  ✓ \(msg)" : "  ✗ \(msg)"); ok = ok && cond }
+        LoginSelfTest.run(check)
 
         // 1. Log on day 3 of a custom challenge, save, reload.
         let a = Store(storage: Storage(dir: dir))

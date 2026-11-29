@@ -98,6 +98,9 @@ struct SetupView: View {
                             }
                         }
                     }
+                    // In the right column: it is the shorter one, so this row and its hints add no height.
+                    section("General") { LoginItemRow(theme: theme) }
+                        .padding(.top, 8)
                 }
                 .frame(maxWidth: .infinity)
             }
