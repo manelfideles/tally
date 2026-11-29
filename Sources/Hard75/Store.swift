@@ -1,72 +1,139 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
-/// One of the daily 75 Hard rules. A plain checkbox has goal == 1.
-/// A counter (water bottles, pages) has goal > 1.
-struct HardTask: Identifiable {
-    let id: String
-    let title: String
-    let detail: String
-    let symbol: String
-    var progress: Int
-    let goal: Int
-    let unit: String
+enum Preset: String, CaseIterable { case hard75 = "75 Hard", custom = "Custom" }
 
-    var isCounter: Bool { goal > 1 }
-    var isDone: Bool { progress >= goal }
-    var fraction: Double { min(Double(progress) / Double(goal), 1) }
+enum HabitKind: String, CaseIterable {
+    case check = "Checkbox", counter = "Counter", photo = "Photo"
+    var symbol: String {
+        switch self { case .check: "checkmark.circle"; case .counter: "plusminus.circle"; case .photo: "camera.fill" }
+    }
 }
 
-/// In-memory state only. Persistence is out of scope for the design prototype.
+/// One daily habit. A checkbox has goal 1. A counter adds `step` per tap. A photo is done when a photo exists.
+struct Habit: Identifiable {
+    var id = UUID()
+    var title: String
+    var detail: String = ""
+    var symbol: String = "checkmark.circle"
+    var kind: HabitKind = .check
+    var goal: Double = 1
+    var step: Double = 1
+    var unit: String = ""
+    var progress: Double = 0
+    var photo: NSImage? = nil
+
+    var isDone: Bool { kind == .photo ? photo != nil : progress >= goal - 0.0001 }
+    var fraction: Double { kind == .photo ? (photo == nil ? 0 : 1) : min(progress / max(goal, 0.0001), 1) }
+    var counterText: String { "\(fmt(progress)) / \(fmt(goal)) \(unit)" }
+}
+
+struct Reminder: Identifiable {
+    var id = UUID()
+    var time: Date
+    var label: String
+    var isOn = true
+}
+
+struct PastDay { var complete: Bool; var mood: Int? }
+
+/// In-memory state only for the prototype. The real app keeps everything local
+/// (JSON + photos in ~/Library/Application Support/Hard75). No network, no account.
 final class Store: ObservableObject {
-    static let variants = ["A", "B", "C"]
-    static let names = ["A": "Checklist", "B": "Rings", "C": "75-Dot Journal"]
+    static let variants = ["D", "E", "F"]
+    static let names = ["D": "Stack", "E": "Tabs", "F": "Two-pane"]
 
     @Published var variant: String
-    @Published var tasks: [HardTask]
-    @Published var note = "Outdoor run in the rain. Legs heavy, head clear."
+    @Published var preset: Preset = .hard75
+    @Published var hardHabits: [Habit]
+    @Published var customHabits: [Habit]
+    @Published var reminders: [Reminder]
+    @Published var startDate: Date
+    @Published var mood: Int? = 4
+    @Published var celebrateAt: Date? = nil
+    @Published var showSetup = false
 
-    let day = 23            // current challenge day (1...75)
     let totalDays = 75
-    let reminder = "9:00 PM"
+    let history: [PastDay]
 
     init(variant: String) {
-        self.variant = Store.variants.contains(variant) ? variant : "A"
-        self.tasks = [
-            HardTask(id: "w1", title: "Workout 1", detail: "45 min", symbol: "dumbbell.fill", progress: 1, goal: 1, unit: ""),
-            HardTask(id: "w2", title: "Workout 2", detail: "45 min · outdoors", symbol: "figure.run", progress: 0, goal: 1, unit: ""),
-            HardTask(id: "diet", title: "Follow diet", detail: "No cheat meals, no alcohol", symbol: "fork.knife", progress: 1, goal: 1, unit: ""),
-            HardTask(id: "water", title: "Water", detail: "1 gallon", symbol: "drop.fill", progress: 5, goal: 8, unit: "bottles"),
-            HardTask(id: "read", title: "Read", detail: "Non-fiction", symbol: "book.fill", progress: 4, goal: 10, unit: "pages"),
-            HardTask(id: "photo", title: "Progress photo", detail: "Same spot, same light", symbol: "camera.fill", progress: 0, goal: 1, unit: ""),
+        self.variant = Store.variants.contains(variant) ? variant : "D"
+        startDate = Calendar.current.date(byAdding: .day, value: -22, to: Calendar.current.startOfDay(for: .now))!
+        hardHabits = [
+            Habit(title: "Workout 1", detail: "45 min", symbol: "dumbbell.fill", progress: 1),
+            Habit(title: "Workout 2", detail: "45 min · outdoors", symbol: "figure.run"),
+            Habit(title: "Follow diet", detail: "No cheat meals, no alcohol", symbol: "fork.knife", progress: 1),
+            Habit(title: "Water", symbol: "drop.fill", kind: .counter, goal: 3.8, step: 0.5, unit: "L", progress: 2.5),
+            Habit(title: "Read", detail: "Non-fiction", symbol: "book.fill", kind: .counter, goal: 10, step: 1, unit: "pages", progress: 4),
+            Habit(title: "Progress photo", symbol: "camera.fill", kind: .photo),
         ]
+        customHabits = [
+            Habit(title: "Meditate", detail: "10 min", symbol: "brain.head.profile", progress: 1),
+            Habit(title: "Steps", symbol: "figure.walk", kind: .counter, goal: 8000, step: 1000, unit: "steps", progress: 5000),
+            Habit(title: "Water", symbol: "drop.fill", kind: .counter, goal: 2, step: 0.25, unit: "L", progress: 1.25),
+            Habit(title: "No sugar", symbol: "nosign"),
+            Habit(title: "Sleep by 23:00", symbol: "moon.fill"),
+        ]
+        let cal = Calendar.current
+        func at(_ h: Int, _ m: Int) -> Date { cal.date(bySettingHour: h, minute: m, second: 0, of: .now)! }
+        reminders = [
+            Reminder(time: at(7, 0), label: "Morning workout"),
+            Reminder(time: at(13, 0), label: "Water check"),
+            Reminder(time: at(21, 0), label: "Close the day"),
+        ]
+        let moods = [4, 3, 5, 4, 2, 3, 4, 5, 5, 3, 4, 2, 4, 4, 5, 3, 3, 4, 5, 4, 3, 4]
+        history = moods.map { PastDay(complete: true, mood: $0) }
     }
 
-    // MARK: derived progress
+    // MARK: derived
 
-    var doneCount: Int { tasks.filter(\.isDone).count }
-    var todayFraction: Double { tasks.map(\.fraction).reduce(0, +) / Double(tasks.count) }
-    var completedDays: Int { day - 1 + (doneCount == tasks.count ? 1 : 0) }
-    var totalFraction: Double { Double(completedDays) / Double(totalDays) }
-    var streak: Int { completedDays }   // 75 Hard: a miss resets to day 1, so streak == completed days
-
-    var startDate: Date { Calendar.current.date(byAdding: .day, value: -(day - 1), to: .now)! }
+    var habits: [Habit] { preset == .hard75 ? hardHabits : customHabits }
+    var day: Int { (Calendar.current.dateComponents([.day], from: startDate, to: Calendar.current.startOfDay(for: .now)).day ?? 0) + 1 }
+    var doneCount: Int { habits.filter(\.isDone).count }
+    var allDone: Bool { !habits.isEmpty && doneCount == habits.count }
+    var todayFraction: Double { habits.isEmpty ? 0 : habits.map(\.fraction).reduce(0, +) / Double(habits.count) }
+    var completedDays: Int { history.filter(\.complete).count + (allDone ? 1 : 0) }
+    var daysToGo: Int { totalDays - completedDays }
+    var streak: Int {
+        let past = history.reversed().prefix { $0.complete }.count
+        return past + (allDone ? 1 : 0)
+    }
     var endDate: Date { Calendar.current.date(byAdding: .day, value: totalDays - 1, to: startDate)! }
+    var activeReminders: [Reminder] { reminders.filter(\.isOn).sorted { $0.time < $1.time } }
+    /// Mood for a 1-based challenge day (today uses the live value).
+    func moodFor(day n: Int) -> Int? { n == day ? mood : (n <= history.count ? history[n - 1].mood : nil) }
 
-    // MARK: actions
+    // MARK: habit actions
 
-    /// Checkbox semantics: done -> reset, not done -> fill to goal.
-    func toggle(_ id: String) {
-        mutate(id) { $0.progress = $0.isDone ? 0 : $0.goal }
+    func toggle(_ id: UUID) { mutate(id) { $0.progress = $0.isDone ? 0 : $0.goal } }
+    func adjust(_ id: UUID, _ sign: Double) {
+        mutate(id) { h in h.progress = max(0, min(h.goal, (h.progress + sign * h.step))) }
+    }
+    func clearPhoto(_ id: UUID) { mutate(id) { $0.photo = nil } }
+
+    func uploadPhoto(_ id: UUID) {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url, let img = NSImage(contentsOf: url) {
+            mutate(id) { $0.photo = img }
+        }
     }
 
-    /// Tap-to-count semantics: +1 until goal, then wrap to 0.
-    func bump(_ id: String) {
-        mutate(id) { $0.progress = $0.isDone ? 0 : $0.progress + 1 }
+    /// PROTOTYPE stub: the real build opens the Mac webcam (AVFoundation) in the popover.
+    func capturePhoto(_ id: UUID) {
+        let img = NSImage(systemSymbolName: "person.crop.square.fill", accessibilityDescription: nil)
+        mutate(id) { $0.photo = img }
     }
 
-    func adjust(_ id: String, by delta: Int) {
-        mutate(id) { $0.progress = max(0, min($0.goal, $0.progress + delta)) }
-    }
+    // MARK: setup actions
+
+    func addHabit() { customHabits.append(Habit(title: "New habit")) }
+    func removeHabit(_ id: UUID) { customHabits.removeAll { $0.id == id } }
+    func addReminder() { reminders.append(Reminder(time: Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: .now)!, label: "Reminder")) }
+    func removeReminder(_ id: UUID) { reminders.removeAll { $0.id == id } }
 
     func cycle(_ step: Int) {
         let i = Store.variants.firstIndex(of: variant) ?? 0
@@ -74,12 +141,32 @@ final class Store: ObservableObject {
         variant = Store.variants[(i + step + n) % n]
     }
 
-    private func mutate(_ id: String, _ f: (inout HardTask) -> Void) {
-        guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
-        f(&tasks[i])
+    func celebrate() {
+        let t = Date()
+        celebrateAt = t
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in
+            if self?.celebrateAt == t { self?.celebrateAt = nil }
+        }
+    }
+
+    private func mutate(_ id: UUID, _ f: (inout Habit) -> Void) {
+        let wasDone = allDone
+        if let i = hardHabits.firstIndex(where: { $0.id == id }) { f(&hardHabits[i]) }
+        if let i = customHabits.firstIndex(where: { $0.id == id }) { f(&customHabits[i]) }
+        if !wasDone && allDone { celebrate() }
     }
 }
 
+// MARK: international formatting (SI units, 24 h clock, day-month dates)
+
+private let gb = Locale(identifier: "en_GB")
+
+func fmt(_ v: Double) -> String {
+    if v == v.rounded() { return String(Int(v)) }
+    return String(format: "%.2f", v).replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
+}
+
 extension Date {
-    var short: String { formatted(.dateTime.month(.abbreviated).day()) }
+    var dayMonth: String { formatted(Date.FormatStyle(locale: gb).day().month(.abbreviated)) }
+    var hm: String { formatted(Date.FormatStyle(locale: gb).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)) }
 }

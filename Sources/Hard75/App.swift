@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct Hard75App: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    @StateObject private var store = Store(variant: argValue("--variant") ?? "A")
+    @StateObject private var store = Store(variant: argValue("--variant") ?? "D")
 
     var body: some Scene {
         MenuBarExtra {
@@ -26,9 +26,9 @@ struct MenuBarLabel: View {
     @EnvironmentObject var store: Store
     var body: some View {
         switch store.variant {
-        case "B": HStack { Image(systemName: "flame.fill"); Text("\(Int(store.todayFraction * 100))%") }
-        case "C": Text("\(store.day)/75 · \(store.doneCount)/\(store.tasks.count)")
-        default: HStack { Image(systemName: "checklist"); Text("\(store.doneCount)/\(store.tasks.count)") }
+        case "E": HStack { Image(systemName: "flame.fill"); Text("Day \(store.day) · \(store.doneCount)/\(store.habits.count)") }
+        case "F": HStack { Image(systemName: "checklist"); Text("\(store.doneCount)/\(store.habits.count)") }
+        default: HStack { Image(systemName: "flame.fill"); Text("\(store.streak) · \(store.doneCount)/\(store.habits.count)") }
         }
     }
 }
@@ -54,9 +54,9 @@ struct CurrentVariant: View {
     @EnvironmentObject var store: Store
     var body: some View {
         switch store.variant {
-        case "B": VariantB()
-        case "C": VariantC()
-        default: VariantA()
+        case "E": VariantE()
+        case "F": VariantF()
+        default: VariantD()
         }
     }
 }

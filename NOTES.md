@@ -19,6 +19,26 @@ All state is in memory. It resets on every launch.
 - App Store 75 Hard apps: water counter (gallon = 8 × 16 oz), page counter, streaks, progress photos, reminders, daily notes, "miss = restart".
 - App Store menu bar to-do apps (TodoBarPro, ToDoBar, Check Check Check): count in the menu bar, reminders, streaks, minimal popover.
 
+## Round 1 verdict (A/B/C, deleted — see git history)
+
+- **A Checklist — keep:** checked/unchecked list, −/+ for cumulative numbers, start + finish dates, editable reminders, day streak.
+- **B Rings — keep:** dark Watch-like look, big high-contrast buttons. **Drop:** rings (hard to compare day to day), the "miss = restart" line.
+- **C Journal — keep:** small progress dots + "x days down · y to go" (make the dots smaller). **Drop:** the note.
+
+New requirements for all designs: SI units, local-only data, progress photo from webcam or upload,
+presets (75 Hard fixed / Custom editable habits), celebration when the day is complete,
+light + dark following the system, mood on a smiley scale.
+
+## Round 2 — D/E/F
+
+| Key | Name | Structure |
+|-----|------|-----------|
+| D | Stack | One column. Watch-black rows in vivid colours; done rows fill solid. Slim 25×3 dot strip. Setup behind a button. |
+| E | Tabs | Today (big 2-column tiles, segmented today bar) · Journey (75 dots tinted by mood, stats) · Setup. |
+| F | Two-pane | Wide popover. Left: streak, 10-column dots, dates, reminders. Right: A-style checklist + mood track. |
+
+Prototype stubs: data is in memory; the webcam button inserts a placeholder (upload is real).
+
 ## Verdict
 
 _TBD. Record which variant won (or which parts to combine) and why. Then delete `Sources/Hard75/Prototype/` and rebuild the winner properly._

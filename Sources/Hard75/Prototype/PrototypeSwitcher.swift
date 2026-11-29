@@ -11,6 +11,8 @@ struct PrototypeSwitcher: View {
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .frame(minWidth: 150)
             arrow("chevron.right") { store.cycle(1) }
+            Divider().frame(height: 14)
+            Button("🎉") { store.celebrate() }.buttonStyle(.plain).help("Preview the day-complete celebration")
         }
         .foregroundStyle(.black)
         .padding(.horizontal, 10).padding(.vertical, 5)
