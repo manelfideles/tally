@@ -285,6 +285,53 @@ enum SelfTest {
         let cam = CameraController()
         cam.take(after: 3)
         check(cam.countdown == nil, "take(after:) does nothing when the camera is not live")
+        cam.start()   // unbundled: the gate stops before any capture API, so no hardware is touched
+        check(cam.phase == .unbundled, "(setup) controller starts without touching the camera")
+        cam.take(after: 3)
+        check(cam.countdown == nil, "take(after:) does nothing in a phase that is not live")
+        cam.phase = .live
+        cam.take(after: 3)
+        check(cam.countdown == 3, "take(after:) starts the countdown at the chosen seconds")
+        cam.take(after: 10)
+        check(cam.countdown == 3, "a second Take during a countdown does not restart it")
+        cam.tickCountdown()
+        check(cam.countdown == 2 && !cam.snapshotRequested, "countdown shows 2 and takes no photo early")
+        cam.cancelCountdown()
+        check(cam.countdown == nil && !cam.snapshotRequested, "Cancel timer stops the countdown and takes no photo")
+        cam.cancelCountdown()
+        check(cam.countdown == nil, "cancelling twice is safe")
+        cam.take(after: 2)
+        cam.tickCountdown(); cam.tickCountdown()
+        check(cam.countdown == nil && cam.snapshotRequested, "the photo is taken when the countdown reaches 0")
+        cam.tickCountdown()
+        check(cam.countdown == nil, "a stray tick after the photo does nothing")
+        cam.stop(); cam.start(); cam.phase = .live
+        cam.take(after: 3)
+        cam.stop()
+        check(cam.countdown == nil && !cam.snapshotRequested, "stop (Cancel, Esc, popover close) cancels the countdown, no photo")
+        cam.tickCountdown()
+        check(cam.countdown == nil && !cam.snapshotRequested, "a late tick after stop takes no photo")
+        cam.take()
+        check(!cam.snapshotRequested, "take() after stop leaves no snapshot request behind")
+        cam.start(); cam.phase = .live
+        cam.take(after: 3)
+        cam.phase = .captured
+        cam.tickCountdown()
+        check(cam.countdown == nil && !cam.snapshotRequested, "countdown ends if the camera leaves the live phase")
+        cam.start(); cam.phase = .live
+        cam.take(after: 0)
+        check(cam.countdown == nil && cam.snapshotRequested, "timer Off takes the photo at once")
+        cam.stop()
+
+        // Camera card layout: same height with and without a countdown.
+        func cardHeight(_ countdown: Int?, _ scheme: ColorScheme) -> Int {
+            let r = ImageRenderer(content: CameraView(habitID: Habit.hard75[5].id, theme: .graphite(scheme), staticCountdown: countdown)
+                .environmentObject(Store(storage: nil)).environment(\.staticRender, true).environment(\.colorScheme, scheme))
+            r.scale = 1
+            return r.cgImage?.height ?? 0
+        }
+        let heights = [ColorScheme.light, .dark].flatMap { sc in [nil, 3, 10].map { cardHeight($0, sc) } }
+        check(heights.allSatisfy { $0 > 0 } && Set(heights).count == 1, "camera card keeps its height with the countdown on or off (\(heights.first ?? 0) pt)")
 
         print(ok ? "selftest passed" : "selftest FAILED")
         return ok

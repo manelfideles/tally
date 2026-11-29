@@ -121,9 +121,13 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
     }
 
     func take() {
-        guard phase == .live else { return }
+        // `wanted` closes a race: a late take() after stop() would leave `wantsSnapshot` set for the next session.
+        guard wanted, phase == .live else { return }
         queue.async { self.wantsSnapshot = true }
     }
+
+    /// For the selftest: whether a snapshot is waiting for the next frame. Blocks until the queue is idle.
+    var snapshotRequested: Bool { queue.sync { wantsSnapshot } }
 
     /// Starts the self-timer, then takes the photo at 0. `seconds <= 0` takes the photo now. Call on main.
     func take(after seconds: Int) {
@@ -144,7 +148,8 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
         countdown = nil
     }
 
-    private func tickCountdown() {
+    /// One second passed. Internal so the selftest can drive it without waiting.
+    func tickCountdown() {
         guard wanted, phase == .live, var state = countdownState else { cancelCountdown(); return }
         let fire = state.tick()
         countdownState = state

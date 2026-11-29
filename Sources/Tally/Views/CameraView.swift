@@ -9,6 +9,11 @@ struct CameraView: View {
     @StateObject private var camera = CameraController()
     let habitID: UUID
     var theme: Theme
+    /// Snapshots and layout tests only: shows the countdown in static mode.
+    var staticCountdown: Int? = nil
+
+    /// The countdown shown now: the live one, or the fixed one in static mode.
+    private var countdown: Int? { isStatic ? staticCountdown : camera.countdown }
 
     private var title: String {
         store.habits(on: store.selectedDay).first { $0.id == habitID }?.title ?? "Progress photo"
@@ -42,11 +47,11 @@ struct CameraView: View {
 
     @ViewBuilder private var buttons: some View {
         if isStatic {
-            button("Take", filled: true) {}
+            if countdown == nil { button("Take", filled: true) {} } else { button("Cancel timer", filled: true) {} }
         } else {
             switch camera.phase {
             case .live:
-                if camera.countdown == nil {
+                if countdown == nil {
                     button("Take", filled: true) { camera.take(after: store.cameraTimer.seconds) }
                 } else {
                     button("Cancel timer", filled: true) { camera.cancelCountdown() }
@@ -98,7 +103,7 @@ struct CameraView: View {
 
     /// Four shape-drawn chips (a native Picker does not render in `ImageRenderer`). Fixed height in every phase.
     private var timerRow: some View {
-        let locked = camera.countdown != nil
+        let locked = countdown != nil
         return HStack(spacing: 6) {
             Image(systemName: "timer").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.muted)
                 .frame(width: 20).accessibilityHidden(true)
@@ -125,7 +130,7 @@ struct CameraView: View {
     }
 
     @ViewBuilder private var countdownDigit: some View {
-        if let n = camera.countdown {
+        if let n = countdown {
             Text("\(n)")
                 .font(.system(size: 96, weight: .bold, design: .rounded))
                 .monospacedDigit()
