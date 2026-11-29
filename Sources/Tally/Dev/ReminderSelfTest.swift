@@ -7,7 +7,7 @@ enum ReminderSelfTest {
     static func run(_ check: (Bool, String) -> Void) {
         let big = SelfTest.bigImage()
 
-        // 5. Reminder notifications (pure planner; the notification center is never touched here).
+        // 1. Reminder notifications (pure planner; the notification center is never touched here).
         var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
         func at(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 0, _ mi: Int = 0) -> Date {
             utc.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: mi))!
@@ -50,7 +50,7 @@ enum ReminderSelfTest {
         let late = plan([rem(23, 55, "Late"), rem(0, 0, "Early")], now: at(2026, 11, 29, 23, 50))
         check(late.filter { dayOf($0) == "2026-11-29" }.count == 1 && late.filter { dayOf($0) == "2026-11-30" }.count == 2, "reminder plan: crosses midnight")
 
-        // Store-level plan (live calendar; `now` is 00:01 today so 12:00 and 15:00 are always ahead).
+        // 2. Store-level plan (live calendar; `now` is 00:01 today so 12:00 and 15:00 are always ahead).
         let s = Store(storage: nil)
         s.preset = .custom
         let cal = Calendar.current
@@ -82,6 +82,7 @@ enum ReminderSelfTest {
         }
         let full = s.reminderPlan(now: soon)
         check(s.isComplete(s.today) && !full.contains(where: isToday) && full.count == 6, "store plan: a complete day schedules nothing today")
+        // 3. Alert status, reminder pipeline.
         check(AlertStatus.initial(bundleIdentifier: nil) == .unbundled && AlertStatus.initial(bundleIdentifier: "x") == .unknown, "alert status: unbundled run is detected")
         check(AlertStatus.from(.authorized) == .authorized && AlertStatus.from(.denied) == .denied
               && AlertStatus.from(.notDetermined) == .notDetermined && AlertStatus.from(.provisional) == .authorized, "alert status: system status maps")
@@ -90,7 +91,7 @@ enum ReminderSelfTest {
         u.startReminders()
         check(!ReminderAlerts.isBundled && u.alertStatus == .unbundled, "reminder pipeline: startReminders is a no-op unbundled")
 
-        // Setup must never scroll: measure its rendered height in each alert state, light and dark.
+        // 4. Setup layout. Setup must never scroll: measure its rendered height in each alert state, light and dark.
         func setupHeight(_ status: AlertStatus, _ scheme: ColorScheme) -> Int {
             let st = Store(storage: nil)
             st.preset = .custom
