@@ -25,6 +25,7 @@ private final class FakeNotificationService: NotificationService {
     }
     func requestAuthorization(_ completion: @escaping () -> Void) {
         authRequests += 1
+        guard authRequests <= 5 else { return }   // a broken scheduler would loop here; stop it so a check fails, not a crash
         deliver { [self] in
             if let s = statusAfterRequest { status = s }
             completion()
@@ -232,6 +233,97 @@ enum ReminderSelfTest {
             h.service.status = .authorized
             h.alerts.refreshStatus()
             check(once && h.reports == [.denied, .authorized], "reminder scheduler: status is reported on change only")
+        }
+        do {   // clearing when not allowed
+            let h = SchedulerHarness(.denied)
+            h.service.pending = ["tally.reminder.old", "com.other.x"]
+            h.alerts.refreshStatus()
+            check(h.service.removed == [["tally.reminder.old"]], "reminder scheduler: denied clears pending tally.reminder ids once")
+            h.alerts.pass(force: false)
+            h.alerts.refreshStatus()
+            check(h.service.removed.count == 1 && h.service.added.isEmpty, "reminder scheduler: denied does not clear again on later passes")
+            h.alerts.pass(force: true)
+            check(h.service.removed.count == 2, "reminder scheduler: force clears again when denied")
+        }
+        do {
+            let h = SchedulerHarness(.notDetermined)
+            h.anyOn = false
+            h.alerts.refreshStatus()
+            h.alerts.pass(force: false)
+            h.alerts.refreshStatus()
+            check(h.service.removed.count == 1 && h.service.authRequests == 0, "reminder scheduler: notDetermined with no reminder on also clears once")
+        }
+        let planB = [pn("C", hour: 9)]
+        do {   // scheduling
+            let h = SchedulerHarness(.authorized)
+            h.plan = planA
+            h.service.pending = ["tally.reminder.stale", planA[0].id]
+            h.alerts.refreshStatus()
+            check(h.service.added == planA && h.service.removed == [["tally.reminder.stale", planA[0].id]]
+                  && h.service.pending == planA.map(\.id),
+                  "reminder scheduler: an authorized pass removes stale ids, then adds the plan in order")
+            let planA2 = [pn("A", hour: 7), pn("B", hour: 13)]   // equal to planA, built again: value equality, not identity
+            h.plan = planA2
+            h.alerts.pass(force: false)
+            check(h.service.removed.count == 1 && h.service.added.count == planA.count, "reminder scheduler: an equal plan is not rescheduled")
+            h.alerts.pass(force: true)
+            check(h.service.removed.count == 2 && h.service.added.count == 2 * planA.count, "reminder scheduler: force reschedules an equal plan")
+            h.plan = planB
+            h.alerts.pass(force: false)
+            check(h.service.removed.count == 3 && h.service.added.count == 2 * planA.count + 1 && h.service.added.last == planB[0],
+                  "reminder scheduler: a different plan is rescheduled")
+        }
+        do {
+            let h = SchedulerHarness(.authorized)
+            h.plan = planA
+            h.alerts.refreshStatus()
+            h.service.status = .denied
+            h.alerts.refreshStatus()
+            h.service.status = .authorized
+            h.alerts.refreshStatus()
+            // Same for an empty plan: granted while no reminder is on, the first allowed pass still clears stale ids.
+            let e = SchedulerHarness(.notDetermined)
+            e.alerts.refreshStatus()
+            e.service.status = .authorized
+            e.alerts.refreshStatus()
+            check(h.service.added == planA + planA && e.service.removed.count == 2, "reminder scheduler: a status change forgets the last plan")
+        }
+        do {
+            let h = SchedulerHarness(.authorized)
+            h.service.pending = ["tally.reminder.2026-11-28.U", "com.other.1", "tally.reminders.x"]
+            h.alerts.refreshStatus()
+            check(h.service.removed == [["tally.reminder.2026-11-28.U"]] && h.service.pending == ["com.other.1", "tally.reminders.x"],
+                  "reminder scheduler: only tally.reminder. ids are removed")
+        }
+        do {   // newest call wins
+            let h = SchedulerHarness(.authorized)
+            h.service.manual = true
+            h.plan = planA
+            h.alerts.refreshStatus()
+            h.service.step()                    // status delivered: the plan pass asks for the pending ids (read #1, held)
+            h.plan = planB
+            h.alerts.pass(force: true)          // read #2, held
+            h.service.flush()
+            check(h.service.added == planB && h.service.removed.count == 1, "reminder scheduler: a newer pass cancels an older one")
+        }
+        do {   // triggers (no Combine: noteTrigger is one event, settle is the debounce firing)
+            let h = SchedulerHarness(.authorized)
+            h.plan = planA
+            h.alerts.refreshStatus()
+            var (r, a) = (h.service.removed.count, h.service.added.count)
+            func unchanged() -> Bool { h.service.removed.count == r && h.service.added.count == a }
+            func forced() -> Bool { h.service.removed.count == r + 1 && h.service.added.count == a + planA.count }
+            func remember() { (r, a) = (h.service.removed.count, h.service.added.count) }
+            h.alerts.noteTrigger(force: false); h.alerts.settle()
+            check(unchanged(), "reminder scheduler: a change trigger without force leaves an equal plan alone")
+            h.alerts.noteTrigger(force: true); h.alerts.settle()
+            check(forced(), "reminder scheduler: a day or time zone trigger forces an equal plan")
+            remember()
+            h.alerts.noteTrigger(force: true); h.alerts.noteTrigger(force: false); h.alerts.settle()
+            check(forced(), "reminder scheduler: force survives a later plain trigger in the same window")
+            remember()
+            h.alerts.settle()
+            check(unchanged(), "reminder scheduler: force is consumed by one settle")
         }
     }
 }
