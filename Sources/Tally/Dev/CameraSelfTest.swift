@@ -26,6 +26,13 @@ private final class FakeClock {
     func make(_ b: @escaping () -> Void) -> () -> Void { starts += 1; beat = b; return { [self] in cancels += 1 } }
 }
 
+// What the fake source reports for each gate outcome. The real `CameraGate.gate` still decides.
+private let go = CameraGateInputs(bundled: true, status: .authorized, hasDevice: true)
+private let ask = CameraGateInputs(bundled: true, status: .notDetermined, hasDevice: true)
+private let denied = CameraGateInputs(bundled: true, status: .denied, hasDevice: true)
+private let noDevice = CameraGateInputs(bundled: true, status: .authorized, hasDevice: false)
+private func unbundled(_ status: AVAuthorizationStatus) -> CameraGateInputs { CameraGateInputs(bundled: false, status: status, hasDevice: false) }
+
 @MainActor
 enum CameraSelfTest {
     static func run(_ check: (Bool, String) -> Void) {
@@ -208,6 +215,48 @@ enum CameraSelfTest {
         check(realCam.countdown != nil && realCam.countdown! < 3, "the real clock ticks the countdown down")
         realCam.stop()
         check(realCam.countdown == nil, "the real clock stops when the countdown is cancelled")
+
+        // 4b. Gate and permission paths, through the fake source (no hardware).
+        r = rig(denied)
+        r.cam.start()
+        check(r.cam.phase == .denied && r.fake.starts == 0 && r.fake.accessRequests == 0, "denied: start shows the denied phase and never starts the source")
+        r = rig(noDevice)
+        r.cam.start()
+        check(r.cam.phase == .noDevice && r.fake.starts == 0 && r.fake.accessRequests == 0, "no device: start shows the noDevice phase and never starts the source")
+        var unbundledOK = true
+        for status in [AVAuthorizationStatus.notDetermined, .authorized] {
+            r = rig(unbundled(status))
+            r.cam.start()
+            unbundledOK = unbundledOK && r.cam.phase == .unbundled && r.fake.starts == 0 && r.fake.accessRequests == 0
+        }
+        check(unbundledOK, "unbundled: start never starts the source and never asks for access")
+        r = rig(go)
+        r.cam.start()
+        let waiting = r.cam.phase == .requesting && r.fake.starts == 1 && r.fake.accessRequests == 0
+        r.fake.emit(.ready)
+        check(waiting && r.cam.phase == .live, "authorized: start starts the source once and waits for ready")
+        r = rig(ask)
+        r.cam.start()
+        let asked = r.cam.phase == .requesting && r.fake.accessRequests == 1 && r.fake.starts == 0
+        r.fake.answerAccess(true)
+        let startedAfterYes = r.fake.starts == 1
+        r.fake.emit(.ready)
+        check(asked && startedAfterYes && r.cam.phase == .live, "first run asks, and a yes starts the source")
+        r = rig(ask)
+        r.cam.start()
+        r.fake.answerAccess(false)
+        check(r.cam.phase == .denied && r.fake.starts == 0, "first run asks, and a no shows the denied phase")
+        r = rig(ask)
+        r.cam.start(); r.cam.stop()
+        r.fake.answerAccess(true)
+        let yesAfterStop = r.fake.starts == 0
+        r = rig(ask)
+        r.cam.start(); r.cam.stop()
+        r.fake.answerAccess(false)
+        check(yesAfterStop && r.cam.phase != .denied, "an answer to the permission prompt after stop is ignored")
+        r = rig(go)
+        r.cam.start(); r.cam.start(); r.cam.start()
+        check(r.fake.starts == 1 && r.fake.gateReads == 1, "start is idempotent: a second start does not start the source again")
 
         // 5. Camera card layout: same height with and without a countdown.
         func cardHeight(_ countdown: Int?, _ scheme: ColorScheme) -> Int {
