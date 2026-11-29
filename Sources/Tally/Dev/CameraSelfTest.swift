@@ -10,7 +10,7 @@ enum CameraSelfTest {
         let big = SelfTest.bigImage()
 
         // 1. Camera store flow (no hardware).
-        let cs = Store(storage: Storage(dir: dir.appendingPathComponent("cam")))
+        let cs = Store(persistence: DiskPersistence(dir: dir.appendingPathComponent("cam")))
         cs.preset = .hard75
         cs.startDate = Calendar.current.date(byAdding: .day, value: -2, to: Calendar.current.startOfDay(for: .now))!
         let photoID = Habit.hard75[5].id
@@ -30,7 +30,7 @@ enum CameraSelfTest {
         check(held && cs.selectedDay == dayBefore - 1, "day cannot change while the camera is open")
         cs.select(dayBefore)
         cs.openCamera(photoID); cs.useCameraPhoto(big)
-        let camPhotos = (try? FileManager.default.contentsOfDirectory(atPath: Storage(dir: dir.appendingPathComponent("cam")).photosDir.path)) ?? []
+        let camPhotos = (try? FileManager.default.contentsOfDirectory(atPath: DiskPersistence(dir: dir.appendingPathComponent("cam")).photosDir.path)) ?? []
         check(cs.cameraHabit == nil && photoEntry()?.photo != nil && photoEntry()?.isDone == true && !camPhotos.isEmpty,
               "use photo saves, marks the habit done, closes the camera")
         cs.clearPhoto(photoID)
@@ -87,38 +87,38 @@ enum CameraSelfTest {
 
         // 4. Camera timer: default, persistence, bad values, countdown (no hardware).
         let tdir = dir.appendingPathComponent("timer")
-        let t1 = Store(storage: Storage(dir: tdir))
+        let t1 = Store(persistence: DiskPersistence(dir: tdir))
         check(t1.cameraTimer == .s3 && CameraTimer.default == .s3, "camera timer defaults to 3 s")
         check(CameraTimer.allCases.map(\.label) == ["Off", "3 s", "5 s", "10 s"], "camera timer offers Off, 3, 5 and 10 s")
         t1.cameraTimer = .s10
         t1.save()
-        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s10, "camera timer choice survives a restart")
+        check(Store(persistence: DiskPersistence(dir: tdir)).cameraTimer == .s10, "camera timer choice survives a restart")
         t1.cameraTimer = .off
         t1.save()
-        check(Store(storage: Storage(dir: tdir)).cameraTimer == .off, "camera timer Off survives a restart")
+        check(Store(persistence: DiskPersistence(dir: tdir)).cameraTimer == .off, "camera timer Off survives a restart")
         t1.cameraTimer = .s5
         t1.requestStartOver(); t1.confirm(); t1.save()
-        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s5, "start over keeps the camera timer")
+        check(Store(persistence: DiskPersistence(dir: tdir)).cameraTimer == .s5, "start over keeps the camera timer")
         func rewrite(_ edit: (inout [String: Any]) -> Void) {
-            let url = Storage(dir: tdir).dataURL
+            let url = DiskPersistence(dir: tdir).dataURL
             var obj = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any] ?? [:]
             edit(&obj)
             try? JSONSerialization.data(withJSONObject: obj).write(to: url)
         }
         rewrite { $0.removeValue(forKey: "cameraTimer") }
-        let old = Store(storage: Storage(dir: tdir))
+        let old = Store(persistence: DiskPersistence(dir: tdir))
         check(old.cameraTimer == .s3 && old.preset == .hard75, "old data.json without the key loads with a 3 s timer")
         rewrite { $0["cameraTimer"] = 7 }
-        let bad = Store(storage: Storage(dir: tdir))
+        let bad = Store(persistence: DiskPersistence(dir: tdir))
         check(bad.cameraTimer == .s3 && bad.preset == .hard75 && bad.today == 1, "unknown camera timer value falls back to 3 s and the file still loads")
         rewrite { $0["cameraTimer"] = "soon" }
         rewrite { $0["cameraTimer"] = 3.5 }
-        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s3, "a fractional camera timer value falls back to 3 s")
+        check(Store(persistence: DiskPersistence(dir: tdir)).cameraTimer == .s3, "a fractional camera timer value falls back to 3 s")
         rewrite { $0["cameraTimer"] = "soon" }
-        let junk = Store(storage: Storage(dir: tdir))
+        let junk = Store(persistence: DiskPersistence(dir: tdir))
         check(junk.cameraTimer == .s3 && junk.preset == .hard75 && junk.today == 1, "a non-number camera timer value falls back to 3 s and the file still loads")
         rewrite { $0["cameraTimer"] = NSNull() }
-        check(Store(storage: Storage(dir: tdir)).cameraTimer == .s3, "a null camera timer value falls back to 3 s")
+        check(Store(persistence: DiskPersistence(dir: tdir)).cameraTimer == .s3, "a null camera timer value falls back to 3 s")
         var cd = Countdown(seconds: 3)
         let fires = [cd.tick(), cd.tick(), cd.tick(), cd.tick()]
         check(fires == [false, false, true, false] && cd.remaining == 0, "countdown fires once at 0, never early, never twice")
@@ -168,7 +168,7 @@ enum CameraSelfTest {
         // 5. Camera card layout: same height with and without a countdown.
         func cardHeight(_ countdown: Int?, _ scheme: ColorScheme) -> Int {
             let r = ImageRenderer(content: CameraView(habitID: Habit.hard75[5].id, theme: .graphite(scheme), staticCountdown: countdown)
-                .environmentObject(Store(storage: nil)).environment(\.staticRender, true).environment(\.colorScheme, scheme))
+                .environmentObject(Store(persistence: MemoryPersistence())).environment(\.staticRender, true).environment(\.colorScheme, scheme))
             r.scale = 1
             return r.cgImage?.height ?? 0
         }

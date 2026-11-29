@@ -5,11 +5,12 @@ import AppKit
 ///   data.backup.json  the previous good save
 ///   photos/*.jpg      progress photos, max 2048 px, JPEG quality 0.8
 /// Set TALLY_DATA_DIR to use another folder (handy for testing).
-struct Storage {
+struct DiskPersistence: Persistence {
     let dir: URL
     var dataURL: URL { dir.appendingPathComponent("data.json") }
     var backupURL: URL { dir.appendingPathComponent("data.backup.json") }
     var photosDir: URL { dir.appendingPathComponent("photos", isDirectory: true) }
+    var isDurable: Bool { true }
 
     init(dir: URL? = nil) {
         if let dir {
