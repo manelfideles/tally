@@ -223,6 +223,14 @@ final class Store: ObservableObject {
         guard let i = reminders.firstIndex(where: { $0.id == id }) else { return }
         reminders[i].minutes = (reminders[i].minutes + minutes + 1440) % 1440
     }
+    /// The alerts that should be pending now. `now` is a parameter so tests can fix it.
+    func reminderPlan(now: Date = .now) -> [PlannedNotification] {
+        let e = entries(today)
+        return ReminderPlanner.plan(reminders: reminders, now: now, calendar: .current,
+                                    habitCount: habits.count,
+                                    leftToday: e.filter { !$0.isDone }.map { $0.habit.title },
+                                    todayComplete: isComplete(today), lastDate: endDate)
+    }
     var activeReminders: [Reminder] { reminders.filter(\.isOn).sorted { $0.minutes < $1.minutes } }
 }
 
