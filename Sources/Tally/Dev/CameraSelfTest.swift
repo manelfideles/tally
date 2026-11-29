@@ -258,6 +258,58 @@ enum CameraSelfTest {
         r.cam.start(); r.cam.start(); r.cam.start()
         check(r.fake.starts == 1 && r.fake.gateReads == 1, "start is idempotent: a second start does not start the source again")
 
+        // 4c. Phase machine and late events, through the fake source (no hardware).
+        func capturedRig() -> Rig {                            // live, one Take, the still arrived
+            let c = liveRig()
+            c.cam.take()
+            c.fake.emit(.frame(big))
+            return c
+        }
+        r = liveRig()
+        r.cam.take(after: 3)
+        r.cam.stop()
+        check(r.cam.countdown == nil && r.fake.stops == 1 && r.clock.cancels == 1 && r.fake.snapshotRequests == 0,
+              "stop during a countdown cancels it and stops the source once")
+        r = liveRig()
+        r.cam.take(); r.cam.stop()
+        r.fake.emit(.frame(big))
+        check(r.cam.captured == nil && r.cam.phase != .captured, "a still that arrives after stop is ignored")
+        r = rig(go)
+        r.cam.start()
+        r.fake.emit(.frame(big))
+        check(r.cam.captured == nil && r.cam.phase == .requesting, "a still that arrives when the camera is not live is ignored")
+        r = capturedRig()
+        check(r.cam.captured === big && r.cam.phase == .captured && r.fake.snapshotRequests == 1, "a still while live is kept and the phase becomes captured")
+        check(r.fake.stops == 0, "the controller does not stop the source after a still (the adapter turns the camera light off)")
+        r.cam.retake()
+        let retaken = r.cam.captured == nil && r.cam.phase == .requesting && r.fake.starts == 2
+        r.fake.emit(.ready)
+        check(retaken && r.cam.phase == .live, "retake restarts the source and clears the still")
+        r = capturedRig()
+        r.cam.stop(); r.cam.retake()
+        check(r.fake.starts == 1, "retake after stop does not restart the source")
+        r = capturedRig()
+        r.cam.stop(); r.cam.start()
+        check(r.cam.captured == nil && r.cam.phase == .requesting, "start clears an old still")
+        r = rig(go)
+        r.cam.start()
+        r.fake.emit(.failed)
+        check(r.cam.phase == .failed, "a failure from the source while starting shows the failed phase")
+        r = liveRig()
+        r.fake.emit(.failed)
+        check(r.cam.phase == .failed, "a runtime error while live shows the failed phase")
+        r = liveRig()
+        r.cam.stop()
+        r.fake.emit(.failed)
+        check(r.cam.phase != .failed, "a failure after stop is ignored")
+        r = rig(go)
+        r.cam.start(); r.cam.take()
+        check(r.fake.snapshotRequests == 0, "take() before the camera is live leaves no snapshot request")
+        r = rig(go)
+        r.cam.start(); r.cam.stop()
+        r.fake.emit(.ready)
+        check(r.cam.phase == .requesting, "a late ready after stop is ignored")
+
         // 5. Camera card layout: same height with and without a countdown.
         func cardHeight(_ countdown: Int?, _ scheme: ColorScheme) -> Int {
             let r = ImageRenderer(content: CameraView(habitID: Habit.hard75[5].id, theme: .graphite(scheme), staticCountdown: countdown)
