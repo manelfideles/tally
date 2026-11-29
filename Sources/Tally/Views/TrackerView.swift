@@ -14,7 +14,9 @@ struct TrackerView: View {
         .foregroundStyle(theme.text)
         .background(theme.bg)
         .overlay { if let c = store.pendingConfirm { ConfirmCard(pending: c, theme: theme) } }
+        .overlay { if let id = store.cameraHabit { CameraView(habitID: id, theme: theme) } }
         .celebrationOverlay(theme)
+        .onDisappear { store.cancelCamera() }
     }
 
     private var split: some View {

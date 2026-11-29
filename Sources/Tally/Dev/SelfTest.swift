@@ -165,6 +165,34 @@ enum SelfTest {
               && hs[.unbundled]!.indices.allSatisfy { hs[.unbundled]![$0] - hs[.authorized]![$0] <= 56 }, "setup layout: hint adds at most 56 pt")
         check(hs[.authorized] == hs[.notDetermined] && hs[.authorized] == hs[.unknown], "setup layout: no hint when authorized or undetermined")
 
+        // 6. Camera store flow (no hardware).
+        let cs = Store(storage: Storage(dir: dir.appendingPathComponent("cam")))
+        cs.preset = .hard75
+        cs.startDate = Calendar.current.date(byAdding: .day, value: -2, to: Calendar.current.startOfDay(for: .now))!
+        let photoID = Habit.hard75[5].id
+        func photoEntry() -> HabitEntry? { cs.entries.first { $0.id == photoID } }
+        cs.openCamera(photoID)
+        check(cs.cameraHabit == photoID, "camera opens on a photo habit")
+        cs.cancelCamera(); cs.openCamera(Habit.hard75[0].id)
+        check(cs.cameraHabit == nil, "camera ignores a non-photo habit")
+        cs.openCamera(UUID())
+        check(cs.cameraHabit == nil, "camera ignores an unknown habit id")
+        cs.openCamera(photoID); cs.cancelCamera()
+        check(cs.cameraHabit == nil && photoEntry()?.photo == nil, "cancel closes the camera and saves no photo")
+        let dayBefore = cs.selectedDay
+        cs.openCamera(photoID); cs.select(dayBefore - 1)
+        let held = cs.selectedDay == dayBefore
+        cs.cancelCamera(); cs.select(dayBefore - 1)
+        check(held && cs.selectedDay == dayBefore - 1, "day cannot change while the camera is open")
+        cs.select(dayBefore)
+        cs.openCamera(photoID); cs.useCameraPhoto(big)
+        let camPhotos = (try? FileManager.default.contentsOfDirectory(atPath: Storage(dir: dir.appendingPathComponent("cam")).photosDir.path)) ?? []
+        check(cs.cameraHabit == nil && photoEntry()?.photo != nil && photoEntry()?.isDone == true && !camPhotos.isEmpty,
+              "use photo saves, marks the habit done, closes the camera")
+        cs.clearPhoto(photoID)
+        cs.useCameraPhoto(big)
+        check(photoEntry()?.photo == nil, "use photo without an open camera does nothing")
+
         print(ok ? "selftest passed" : "selftest FAILED")
         return ok
     }

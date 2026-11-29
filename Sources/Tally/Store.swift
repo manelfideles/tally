@@ -38,6 +38,7 @@ final class Store: ObservableObject {
     /// Notification permission. `.unknown` until `startReminders()` reads it; only `Store.live` ever does.
     @Published var alertStatus: AlertStatus = .unknown
     @Published var pendingConfirm: PendingConfirm? = nil
+    @Published var cameraHabit: UUID? = nil
     @Published var celebration: (day: Int, at: Date)? = nil
     var frozenCelebration: Double? = nil   // snapshots only
 
@@ -118,7 +119,10 @@ final class Store: ObservableObject {
     }
     var roughDays: Int { (1...today).filter { isComplete($0) && (mood($0) ?? 5) <= 2 }.count }
 
-    func select(_ day: Int) { selectedDay = max(1, min(today, day)) }
+    func select(_ day: Int) {
+        guard cameraHabit == nil else { return }   // the day must not change under an open camera
+        selectedDay = max(1, min(today, day))
+    }
 
     // MARK: logging (always on the selected day)
 
@@ -142,9 +146,16 @@ final class Store: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url, let img = NSImage(contentsOf: url) { setPhoto(id, img) }
     }
 
-    /// Stub: the real build opens the Mac webcam (AVFoundation) in the popover.
-    func capturePhoto(_ id: UUID) {
-        setPhoto(id, NSImage(systemSymbolName: "person.crop.square.fill", accessibilityDescription: nil)!)
+    /// Opens the camera overlay for a photo habit of the selected day.
+    func openCamera(_ id: UUID) {
+        guard habits(on: selectedDay).contains(where: { $0.id == id && $0.kind == .photo }) else { return }
+        cameraHabit = id
+    }
+    func cancelCamera() { cameraHabit = nil }
+    func useCameraPhoto(_ image: NSImage) {
+        guard let id = cameraHabit else { return }
+        setPhoto(id, image)
+        cameraHabit = nil
     }
 
     func setPhoto(_ id: UUID, _ image: NSImage) {

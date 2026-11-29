@@ -138,7 +138,7 @@ struct PhotoButtons: View {
             }
         } else {
             HStack(spacing: 4) {
-                circle("camera") { store.capturePhoto(entry.id) }
+                circle("camera") { store.openCamera(entry.id) }
                 circle("square.and.arrow.up") { store.uploadPhoto(entry.id) }
             }
         }
