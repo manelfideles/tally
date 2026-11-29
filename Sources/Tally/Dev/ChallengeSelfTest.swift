@@ -1,4 +1,5 @@
 // DEV TOOL — selftest checks for the Challenge module: day math, completion, streak, open days, rough days, with a fixed clock.
+import Combine
 import Foundation
 
 @MainActor
@@ -188,5 +189,50 @@ enum ChallengeSelfTest {
         let streakBefore = s46.streak
         s46.customHabits.removeAll { $0.id == hCount.id }
         check(streakBefore == 3 && s46.streak == streakBefore, "deleted habit: the streak over past days does not change")
+
+        // MARK: Store characterization (day 23 of 75 Hard, numbers worked out by hand from Store.sample())
+
+        let s = Store.sample()
+        check(s.today == 23, "store: sample() today is day 23")
+        check(s.openDays == [9, 17], "store: sample() openDays are [9, 17]")
+        check(s.completedDays == 20, "store: sample() completedDays is 20")
+        check(s.daysToGo == 53, "store: sample() daysToGo is 53")
+        check(s.streak == 5, "store: sample() streak is 5 (days 18 to 22, day 17 is open)")
+        check(s.roughDays == 6, "store: sample() roughDays is 6 (days 5, 6, 7, 12, 13, 22; day 17 is open)")
+        check((1...s.today).allSatisfy { d in s.isComplete(d) == (!s.entries(d).isEmpty && s.entries(d).allSatisfy(\.isDone)) },
+              "store: entries and isComplete agree on every day of sample()")
+        check((1...s.today).allSatisfy { d in
+            let e = s.entries(d)
+            return abs(s.fraction(d) - (e.isEmpty ? 0 : e.map(\.fraction).reduce(0, +) / Double(e.count))) < 0.0001
+        }, "store: fraction agrees with the mean of entry fractions on every day of sample()")
+
+        // MARK: Store wiring
+
+        let todayStart = cal.startOfDay(for: .now)
+        let fourDaysAgo = cal.date(byAdding: .day, value: -4, to: todayStart)!
+        let live = Store(storage: nil)
+        live.startDate = fourDaysAgo
+        check(live.today == 5 && live.today == Challenge(startDate: live.startDate, now: { .now }).today,
+              "store: real clock gives the same today as a Challenge on the real clock")
+        let mover = Store(storage: nil)
+        mover.selectedDay = 1
+        mover.startDate = fourDaysAgo
+        check(mover.selectedDay == mover.today && mover.today == 5, "store: changing startDate moves the selected day to today")
+        let custom = Store(storage: nil)
+        custom.preset = .custom
+        let habitCount = custom.habits.count
+        custom.customHabits.append(Habit(title: "Extra"))
+        check(custom.habits.count == habitCount + 1, "store: editing customHabits changes habits on the Custom preset")
+        let signals = Store(storage: nil)
+        var sent = 0
+        let sub = signals.objectWillChange.sink { sent += 1 }
+        var grew: [Bool] = []
+        func write(_ f: () -> Void) { let n = sent; f(); grew.append(sent > n) }
+        write { signals.preset = .custom }
+        write { signals.startDate = fourDaysAgo }
+        write { signals.customHabits.append(Habit(title: "Another")) }
+        write { signals.logs["2026-01-01"] = DayLog() }
+        sub.cancel()
+        check(grew == [true, true, true, true], "store: writing preset, startDate, customHabits and logs sends objectWillChange")
     }
 }
