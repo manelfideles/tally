@@ -9,6 +9,7 @@ enum SelfTest {
     /// A new suite adds one line and nothing else.
     static let suites: [(name: String, run: (Check) -> Void)] = [
         ("camera", CameraSelfTest.run),
+        ("challenge", ChallengeSelfTest.run),
         ("login", LoginSelfTest.run),
         ("reminders", ReminderSelfTest.run),
         ("store", StoreSelfTest.run),
