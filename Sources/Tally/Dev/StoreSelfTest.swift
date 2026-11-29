@@ -1,5 +1,6 @@
 // DEV TOOL — selftest checks for the store: persistence, photo compression, deleting habits, start over.
 import AppKit
+import CryptoKit
 
 @MainActor
 enum StoreSelfTest {
@@ -57,5 +58,84 @@ enum StoreSelfTest {
         check(c.preset == .hard75 && c.logs.isEmpty && c.today == 1, "confirm starts a new 75 Hard challenge on day 1")
         check(((try? FileManager.default.contentsOfDirectory(atPath: Storage(dir: dir).photosDir.path)) ?? []).isEmpty, "old photos deleted")
         check(FileManager.default.fileExists(atPath: Storage(dir: dir).backupURL.path), "backup file kept")
+
+        // 5. The on-disk format is pinned. These hashes were measured on the code before the Persistence seam.
+        // Do not edit them to make a run pass: a change here is a format change.
+        do {
+            let d = SelfTest.scratchDir("store-format")
+            let f = Store(storage: Storage(dir: d))
+            fixedFormatState(f)
+            f.save()
+            let first = (try? Data(contentsOf: Storage(dir: d).dataURL)) ?? Data()
+            f.cameraTimer = .s5
+            f.logs["2020-01-02"]?.mood = 2
+            f.save()
+            let data = (try? Data(contentsOf: Storage(dir: d).dataURL)) ?? Data()
+            let backup = (try? Data(contentsOf: Storage(dir: d).backupURL)) ?? Data()
+            check(sha256(data) == "7c96dbd5f4589ef4b35de19045a384b277f15b12709386f431193a2a70f535e9", "data.json bytes match the golden hash")
+            check(sha256(backup) == "83223e3d8c7bf1d609439a109bc7c5dc2b45c9e9f3408e611e652f6310b33673", "data.backup.json bytes match the golden hash")
+            check(sha256(first) == sha256(backup), "the backup is the previous save, byte for byte")
+
+            let l = Store(storage: Storage(dir: d))
+            check(l.preset == .custom && l.startDate == Date(timeIntervalSince1970: 1_577_836_800), "saved file loads: program and start date")
+            check(l.customHabits.count == 3 && l.reminders.count == 2 && l.logs.count == 2, "saved file loads: habits, reminders, logs")
+            check(l.cameraTimer == .s5 && l.logs["2020-01-02"]?.mood == 2, "saved file loads: camera timer and mood")
+        }
+
+        // 6. Photo rules that must not change: names, missing files, failed compression.
+        do {
+            let photoID = Habit.hard75[5].id
+            let g = Store(storage: Storage(dir: SelfTest.scratchDir("store-ghost")))
+            g.logs[g.key(g.today)] = DayLog(habits: Habit.hard75, photos: [photoID.uuidString: "ghost.jpg"])
+            check(g.entries.first { $0.id == photoID }?.photo == nil, "a missing photo file shows no photo")
+            Storage(dir: SelfTest.scratchDir("store-ghost")).writePhoto(compressedJPEG(big)!.data, name: "ghost.jpg")
+            check(g.entries.first { $0.id == photoID }?.photo != nil, "a missing photo is not cached: it shows once the file appears")
+
+            let n = Store(storage: Storage(dir: SelfTest.scratchDir("store-name")))
+            n.setPhoto(photoID, big)
+            check(n.logs[n.key(n.selectedDay)]?.photos[photoID.uuidString] == "\(n.key(n.selectedDay))_75000000.jpg", "photo file name is <day>_<habit id, 8 chars>.jpg")
+
+            let bad = SelfTest.scratchDir("store-badphoto")
+            let h = Store(storage: Storage(dir: bad))
+            h.setPhoto(photoID, NSImage())
+            let named = h.logs[h.key(h.selectedDay)]?.photos[photoID.uuidString]
+            check(h.entries.first { $0.id == photoID }?.photo != nil && named != nil, "failed compression: the photo shows and the log names a file")
+            check(named.map { !FileManager.default.fileExists(atPath: Storage(dir: bad).photosDir.appendingPathComponent($0).path) } ?? false, "failed compression: no file is written")
+        }
+
+        // 7. Autosave runs for a disk Store. Positive control: it proves the debounce fires inside the selftest.
+        do {
+            let d = SelfTest.scratchDir("store-autosave")
+            let s = Store(storage: Storage(dir: d))
+            s.setMood(3)
+            var waited = 0.0
+            while !FileManager.default.fileExists(atPath: Storage(dir: d).dataURL.path) && waited < 3 {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+                waited += 0.1
+            }
+            check(FileManager.default.fileExists(atPath: Storage(dir: d).dataURL.path), "a changed disk store autosaves")
+        }
+    }
+
+    private static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Fixed state for the on-disk format check. All ids and dates are fixed, so the bytes never change.
+    private static func fixedFormatState(_ f: Store) {
+        let h1 = Habit(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000A1")!, title: "Meditate", detail: "10 min")
+        let h2 = Habit(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000A2")!, title: "Walk", kind: .counter, goal: 8, step: 0.5, unit: "km")
+        let h3 = Habit(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000A3")!, title: "Progress photo", kind: .photo)
+        f.preset = .custom
+        f.startDate = Date(timeIntervalSince1970: 1_577_836_800)          // 2020-01-01T00:00:00Z
+        f.customHabits = [h1, h2, h3]
+        f.reminders = [Reminder(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000B1")!, minutes: 420, label: "Morning"),
+                       Reminder(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000B2")!, minutes: 1260, label: "Close the day", isOn: false)]
+        f.cameraTimer = .s10
+        var d1 = DayLog(habits: [h1, h2, h3], mood: 4)
+        d1.progress[h1.id.uuidString] = 1
+        d1.progress[h2.id.uuidString] = 3.5
+        d1.photos[h3.id.uuidString] = "2020-01-01_000000A3.jpg"
+        f.logs = ["2020-01-01": d1, "2020-01-02": DayLog(habits: [h1, h2, h3], progress: [h1.id.uuidString: 1])]
     }
 }
