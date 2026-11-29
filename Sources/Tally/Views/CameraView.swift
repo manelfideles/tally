@@ -23,6 +23,7 @@ struct CameraView: View {
                     .overlay { countdownDigit }   // outside the mirrored preview, so the digit reads correctly
                     .frame(width: 304, height: 228)
                     .clipShape(RoundedRectangle(cornerRadius: theme.radius, style: .continuous))
+                timerRow
                 HStack(spacing: 8) {
                     button("Cancel", filled: false) { camera.stop(); store.cancelCamera() }
                         .keyboardShortcut(.cancelAction)
@@ -84,6 +85,43 @@ struct CameraView: View {
             case .failed: message("The camera could not start.")
             }
         }
+    }
+
+    /// Whether a timer choice makes sense in the current phase. The row still takes its space when hidden, so the card never jumps.
+    private var showsTimer: Bool {
+        if isStatic { return true }
+        switch camera.phase {
+        case .requesting, .live, .captured: return true
+        case .unbundled, .denied, .noDevice, .failed: return false
+        }
+    }
+
+    /// Four shape-drawn chips (a native Picker does not render in `ImageRenderer`). Fixed height in every phase.
+    private var timerRow: some View {
+        let locked = camera.countdown != nil
+        return HStack(spacing: 6) {
+            Image(systemName: "timer").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.muted)
+                .frame(width: 20).accessibilityHidden(true)
+            ForEach(CameraTimer.allCases, id: \.self) { choice in
+                let selected = store.cameraTimer == choice
+                Button { store.cameraTimer = choice } label: {
+                    Text(choice.label).font(theme.f(12, .semibold))
+                        .foregroundStyle(selected ? theme.onAccent : theme.text)
+                        .frame(maxWidth: .infinity, minHeight: 26)
+                        .background(RoundedRectangle(cornerRadius: theme.radius, style: .continuous).fill(selected ? theme.accent : theme.card))
+                }
+                .buttonStyle(.plain)
+                .disabled(locked)
+                .opacity(locked && !selected ? 0.5 : 1)
+                .accessibilityLabel("Timer \(choice == .off ? "off" : "\(choice.seconds) seconds")")
+                .accessibilityValue(selected ? "selected" : "not selected")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .frame(height: 26)
+        .opacity(showsTimer ? 1 : 0)
+        .allowsHitTesting(showsTimer)
+        .accessibilityHidden(!showsTimer)
     }
 
     @ViewBuilder private var countdownDigit: some View {
