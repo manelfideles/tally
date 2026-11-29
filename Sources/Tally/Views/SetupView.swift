@@ -50,6 +50,7 @@ struct SetupView: View {
                     }
                     section("Reminders") {
                         VStack(spacing: 6) {
+                            alertsHint
                             ForEach($store.reminders) { $r in
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 8) {
@@ -108,6 +109,37 @@ struct SetupView: View {
         .foregroundStyle(theme.text)
         .padding(18)
         .frame(width: width)
+        .onAppear { store.refreshAlertStatus() }
+    }
+
+    /// Shown only when alerts can not work, so the normal state adds no height.
+    @ViewBuilder private var alertsHint: some View {
+        switch store.alertStatus {
+        case .denied:
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Alerts are off for Tally.", systemImage: "bell.slash")
+                    .font(theme.f(11)).foregroundStyle(theme.muted)
+                outlineButton("Open Settings") { ReminderAlerts.openSystemSettings() }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .unbundled:
+            Text("Install Tally.app (make install) to get reminder alerts.")
+                .font(theme.f(11)).foregroundStyle(theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .unknown, .notDetermined, .authorized:
+            EmptyView()
+        }
+    }
+
+    private func outlineButton(_ title: String, _ a: @escaping () -> Void) -> some View {
+        Button(action: a) {
+            Text(title).font(theme.f(13, .semibold)).foregroundStyle(theme.accent)
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .background(RoundedRectangle(cornerRadius: theme.radius, style: .continuous).stroke(theme.accent.opacity(0.5)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func section<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
