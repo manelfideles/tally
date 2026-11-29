@@ -53,13 +53,13 @@ final class Store: ObservableObject {
     init(persistence: any Persistence) {
         self.persistence = persistence
         photos = PhotoLibrary(persistence)
-        let saved = persistence.load()
-        preset = saved?.preset ?? .hard75
-        startDate = saved?.startDate ?? Calendar.current.startOfDay(for: .now)
-        customHabits = saved?.customHabits ?? Habit.customStarter
-        reminders = saved?.reminders ?? Reminder.defaults
-        logs = saved?.logs ?? [:]
-        cameraTimer = CameraTimer(saved: saved?.cameraTimer?.value)
+        let saved = persistence.load() ?? .firstRun()
+        preset = saved.preset
+        startDate = saved.startDate
+        customHabits = saved.customHabits
+        reminders = saved.reminders
+        logs = saved.logs
+        cameraTimer = CameraTimer(saved: saved.cameraTimer?.value)
         selectedDay = today
         if persistence.isDurable {
             autosave = objectWillChange
@@ -72,7 +72,12 @@ final class Store: ObservableObject {
         // Today's log always records the habits that apply today.
         let k = key(today)
         if logs[k] != nil && logs[k]?.habits != habits { logs[k]?.habits = habits }
-        persistence.save(TallyData(preset: preset, startDate: startDate, customHabits: customHabits, reminders: reminders, logs: logs, cameraTimer: LenientInt(cameraTimer.rawValue)))
+        persistence.save(snapshot)
+    }
+
+    /// With the read block in `init`, the only place that copies fields between `TallyData` and `Store`.
+    private var snapshot: TallyData {
+        TallyData(preset: preset, startDate: startDate, customHabits: customHabits, reminders: reminders, logs: logs, cameraTimer: LenientInt(cameraTimer.rawValue))
     }
 
     // MARK: days
