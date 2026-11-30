@@ -23,7 +23,7 @@ enum PendingConfirm: Equatable {
 
 final class Store: ObservableObject {
     /// The app's store, saved to disk.
-    static let live = Store(storage: Storage())
+    static let live = Store(persistence: DiskPersistence())
 
     // saved
     @Published var preset: Preset
@@ -44,23 +44,24 @@ final class Store: ObservableObject {
     var frozenCelebration: Double? = nil   // snapshots only
 
     let totalDays = 75
-    private let storage: Storage?
-    private var photoCache: [String: NSImage] = [:]
+    private let persistence: any Persistence
+    private let photos: PhotoLibrary
     private var autosave: AnyCancellable?
     private var alerts: ReminderAlerts?
 
-    /// `storage == nil` keeps everything in memory (snapshots, previews).
-    init(storage: Storage?) {
-        self.storage = storage
-        let saved = storage?.load()
-        preset = saved?.preset ?? .hard75
-        startDate = saved?.startDate ?? Calendar.current.startOfDay(for: .now)
-        customHabits = saved?.customHabits ?? Habit.customStarter
-        reminders = saved?.reminders ?? Reminder.defaults
-        logs = saved?.logs ?? [:]
-        cameraTimer = CameraTimer(saved: saved?.cameraTimer?.value)
+    /// `MemoryPersistence` keeps everything in memory (snapshots, previews) and is never autosaved.
+    init(persistence: any Persistence) {
+        self.persistence = persistence
+        photos = PhotoLibrary(persistence)
+        let saved = persistence.load() ?? .firstRun()
+        preset = saved.preset
+        startDate = saved.startDate
+        customHabits = saved.customHabits
+        reminders = saved.reminders
+        logs = saved.logs
+        cameraTimer = CameraTimer(saved: saved.cameraTimer?.value)
         selectedDay = today
-        if storage != nil {
+        if persistence.isDurable {
             autosave = objectWillChange
                 .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
                 .sink { [weak self] in self?.save() }
@@ -68,11 +69,15 @@ final class Store: ObservableObject {
     }
 
     func save() {
-        guard let storage else { return }
         // Today's log always records the habits that apply today.
         let k = key(today)
         if logs[k] != nil && logs[k]?.habits != habits { logs[k]?.habits = habits }
-        storage.save(TallyData(preset: preset, startDate: startDate, customHabits: customHabits, reminders: reminders, logs: logs, cameraTimer: LenientInt(cameraTimer.rawValue)))
+        persistence.save(snapshot)
+    }
+
+    /// With the read block in `init`, the only place that copies fields between `TallyData` and `Store`.
+    private var snapshot: TallyData {
+        TallyData(preset: preset, startDate: startDate, customHabits: customHabits, reminders: reminders, logs: logs, cameraTimer: LenientInt(cameraTimer.rawValue))
     }
 
     // MARK: days
@@ -99,7 +104,7 @@ final class Store: ObservableObject {
         let log = logs[key(day)]
         return habits(on: day).map { h in
             HabitEntry(habit: h, progress: log?.progress[h.id.uuidString] ?? 0,
-                       photo: log?.photos[h.id.uuidString].flatMap(photo(named:)))
+                       photo: log?.photos[h.id.uuidString].flatMap(photos.image(named:)))
         }
     }
     var entries: [HabitEntry] { entries(selectedDay) }
@@ -161,29 +166,13 @@ final class Store: ObservableObject {
     }
 
     func setPhoto(_ id: UUID, _ image: NSImage) {
-        let name = "\(key(selectedDay))_\(id.uuidString.prefix(8)).jpg"
-        if let c = compressedJPEG(image) {
-            storage?.writePhoto(c.data, name: name)
-            photoCache[name] = c.image
-        } else {
-            photoCache[name] = image
-        }
+        let name = photos.add(image, dayKey: key(selectedDay), habit: id)
         edit { $0.photos[id.uuidString] = name }
     }
 
     func clearPhoto(_ id: UUID) {
-        if let name = logs[key(selectedDay)]?.photos[id.uuidString] {
-            storage?.deletePhoto(name)
-            photoCache[name] = nil
-        }
+        if let name = logs[key(selectedDay)]?.photos[id.uuidString] { photos.remove(name) }
         edit { $0.photos[id.uuidString] = nil }
-    }
-
-    private func photo(named name: String) -> NSImage? {
-        if let img = photoCache[name] { return img }
-        let img = storage?.readPhoto(name)
-        photoCache[name] = img
-        return img
     }
 
     private func edit(_ f: (inout DayLog) -> Void) {
@@ -222,8 +211,7 @@ final class Store: ObservableObject {
 
     /// One challenge at a time: clears all logs and photos and starts day 1 today.
     private func startNewChallenge(_ p: Preset) {
-        storage?.deleteAllPhotos()
-        photoCache = [:]
+        photos.removeAll()
         logs = [:]
         preset = p
         startDate = Calendar.current.startOfDay(for: .now)
@@ -272,7 +260,7 @@ final class Store: ObservableObject {
 extension Store {
     /// Day 23 of 75 Hard: 22 past days done except two forgotten logs, today half done.
     static func sample() -> Store {
-        let s = Store(storage: nil)
+        let s = Store(persistence: MemoryPersistence())
         s.startDate = Calendar.current.date(byAdding: .day, value: -22, to: Calendar.current.startOfDay(for: .now))!
         let moods = [4, 3, 5, 4, 2, 1, 2, 4, 5, 3, 4, 2, 1, 3, 5, 3, 2, 4, 5, 4, 3, 2]
         let photo = NSImage(systemSymbolName: "person.crop.square.fill", accessibilityDescription: nil)!
@@ -282,7 +270,7 @@ extension Store {
             for h in hard {
                 if h.kind == .photo {
                     let name = "sample-\(d).jpg"
-                    s.photoCache[name] = photo
+                    s.photos.preload(photo, named: name)
                     log.photos[h.id.uuidString] = name
                 } else {
                     log.progress[h.id.uuidString] = h.goal

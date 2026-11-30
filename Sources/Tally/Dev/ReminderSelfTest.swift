@@ -123,7 +123,7 @@ enum ReminderSelfTest {
         check(late.filter { dayOf($0) == "2026-11-29" }.count == 1 && late.filter { dayOf($0) == "2026-11-30" }.count == 2, "reminder plan: crosses midnight")
 
         // 2. Store-level plan (live calendar; `now` is 00:01 today so 12:00 and 15:00 are always ahead).
-        let s = Store(storage: nil)
+        let s = Store(persistence: MemoryPersistence())
         s.preset = .custom
         let cal = Calendar.current
         let soon = cal.startOfDay(for: .now).addingTimeInterval(60)
@@ -159,13 +159,13 @@ enum ReminderSelfTest {
         check(AlertStatus.from(.authorized) == .authorized && AlertStatus.from(.denied) == .denied
               && AlertStatus.from(.notDetermined) == .notDetermined && AlertStatus.from(.provisional) == .authorized, "alert status: system status maps")
 
-        let u = Store(storage: nil)
+        let u = Store(persistence: MemoryPersistence())
         u.startReminders()
         check(!ReminderAlerts.isBundled && u.alertStatus == .unbundled, "reminder pipeline: startReminders is a no-op unbundled")
 
         // 4. Setup layout. Setup must never scroll: measure its rendered height in each alert state, light and dark.
         func setupHeight(_ status: AlertStatus, _ scheme: ColorScheme) -> Int {
-            let st = Store(storage: nil)
+            let st = Store(persistence: MemoryPersistence())
             st.preset = .custom
             st.alertStatus = status
             let r = ImageRenderer(content: SetupView(theme: .graphite(scheme)).environmentObject(st)

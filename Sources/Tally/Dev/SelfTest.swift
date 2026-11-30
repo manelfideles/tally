@@ -19,7 +19,7 @@ enum SelfTest {
     private static let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("tally-selftest-\(UUID().uuidString)")
 
-    /// A folder of its own for one suite (not created here; `Storage(dir:)` creates it).
+    /// A folder of its own for one suite (not created here; `DiskPersistence(dir:)` creates it).
     static func scratchDir(_ suite: String) -> URL { root.appendingPathComponent(suite) }
 
     /// The 4000×3000 green photo. A new image per call, so suites share no state.
