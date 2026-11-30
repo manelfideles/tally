@@ -54,37 +54,56 @@ struct Countdown: Equatable {
 
 enum CameraPhase: Equatable { case requesting, live, captured, unbundled, denied, noDevice, failed }
 
-/// Owns the capture session. Threading: `session` is touched only on `queue` (serial); `phase` and `captured`
-/// are written only on main; `wanted`, `countdown` and the countdown timer are main-confined; `configured` and `wantsSnapshot` are queue-confined.
-/// Not `@MainActor`: the AV delegate protocol is non-isolated.
-final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
-    @Published var phase: CameraPhase = .requesting
-    @Published var captured: NSImage?
-    /// Seconds left on the self-timer. `nil` when no countdown runs.
-    @Published var countdown: Int?
+/// The three raw facts the permission gate needs. A source reads them; `CameraGate.gate` decides.
+struct CameraGateInputs { var bundled: Bool; var status: AVAuthorizationStatus; var hasDevice: Bool }
 
-    let session = AVCaptureSession()
-    private let queue = DispatchQueue(label: "tally.camera.session")
-    private let ciContext = CIContext()
+/// What a source reports. ALL events reach the controller on main.
+enum CaptureEvent {
+    case ready          // session configured and running (answer to start())
+    case frame(NSImage) // the ONE still asked for with requestSnapshot(), already cropped and mirrored
+    case failed         // could not configure, could not make the still, or a runtime error
+}
+
+/// What the camera card needs from a camera. The real one is `AVFoundationSource`; the selftest uses a fake.
+/// Threading contract:
+///  - The controller calls every member on main. Members return at once; AV work runs on the adapter's own queue.
+///  - `onEvent` and the `requestAccess` completion are ALWAYS called on main. The adapter owns the hop to main.
+///  - `onEvent` is set once by the controller (main) and read on main only.
+///  - A source may deliver an event late (after the controller called stop()). The controller decides what to do with it.
+protocol CaptureSource: AnyObject {
+    var onEvent: ((CaptureEvent) -> Void)? { get set }
+    var previewSession: AVCaptureSession? { get }       // nil on the fake
+    func gateInputs() -> CameraGateInputs               // reads status / bundle / device. No input, no request.
+    func requestAccess(_ completion: @escaping (Bool) -> Void)
+    func start()                                        // idempotent; answers with .ready or .failed
+    func stop()                                         // idempotent; clears a waiting snapshot request; stops the session
+    func requestSnapshot()                              // ONE still, answered with .frame or .failed
+}
+
+/// Calls `beat` once per second until the returned closure runs. Real: a main run-loop Timer. Test: keeps `beat` and calls it by hand.
+typealias CountdownClock = (_ beat: @escaping () -> Void) -> () -> Void
+
+/// Owns the camera card's state. Threading: everything here is main-confined (`phase`, `captured`, `countdown`,
+/// `wanted`, `countdownState` and the countdown timer). The source delivers its events on main.
+/// Not `@MainActor`: kept as it was when the AV delegate lived here.
+final class CameraController: ObservableObject, @unchecked Sendable {
+    @Published private(set) var phase: CameraPhase = .requesting
+    @Published private(set) var captured: NSImage?
+    /// Seconds left on the self-timer. `nil` when no countdown runs.
+    @Published private(set) var countdown: Int?
+
+    var previewSession: AVCaptureSession? { source.previewSession }
+
+    private let source: CaptureSource
+    private let clock: CountdownClock
     private var wanted = false            // main
     private var countdownState: Countdown? // main
-    private var countdownTimer: Timer?    // main
-    private var configured = false        // queue
-    private var wantsSnapshot = false     // queue
-    private var errorObserver: NSObjectProtocol?
+    private var stopBeats: (() -> Void)?  // main
 
-    override init() {
-        super.init()
-        errorObserver = NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] _ in
-            guard let self, self.wanted else { return }
-            self.phase = .failed
-        }
-    }
-
-    deinit {
-        if let errorObserver { NotificationCenter.default.removeObserver(errorObserver) }
-        let s = session
-        queue.async { if s.isRunning { s.stopRunning() } }
+    init(source: CaptureSource = AVFoundationSource(), clock: @escaping CountdownClock = CameraController.systemClock) {
+        self.source = source
+        self.clock = clock
+        source.onEvent = { [weak self] in self?.handle($0) }
     }
 
     /// Idempotent. Call on main when the overlay opens.
@@ -93,21 +112,16 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
         wanted = true
         phase = .requesting
         captured = nil
-        let status = AVCaptureDevice.authorizationStatus(for: .video)
-        // Unbundled: decide before any capture API (device lookup, input, request) is touched.
-        let bundled = Bundle.main.bundleIdentifier != nil
-        let hasDevice = bundled && AVCaptureDevice.default(for: .video) != nil
-        switch CameraGate.gate(bundled: bundled, status: status, hasDevice: hasDevice) {
+        let g = source.gateInputs()
+        switch CameraGate.gate(bundled: g.bundled, status: g.status, hasDevice: g.hasDevice) {
         case .unbundled: phase = .unbundled
         case .denied: phase = .denied
         case .noDevice: phase = .noDevice
-        case .go: startSession()
+        case .go: source.start()
         case .ask:
-            AVCaptureDevice.requestAccess(for: .video) { granted in
-                DispatchQueue.main.async {
-                    guard self.wanted else { return }
-                    if granted { self.startSession() } else { self.phase = .denied }
-                }
+            source.requestAccess { granted in
+                guard self.wanted else { return }
+                if granted { self.source.start() } else { self.phase = .denied }
             }
         }
     }
@@ -116,18 +130,14 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
     func stop() {
         wanted = false
         cancelCountdown()
-        let s = session
-        queue.async { self.wantsSnapshot = false; if s.isRunning { s.stopRunning() } }
+        source.stop()
     }
 
     func take() {
         // `wanted` closes a race: a late take() after stop() would leave `wantsSnapshot` set for the next session.
         guard wanted, phase == .live else { return }
-        queue.async { self.wantsSnapshot = true }
+        source.requestSnapshot()
     }
-
-    /// For the selftest: whether a snapshot is waiting for the next frame. Blocks until the queue is idle.
-    var snapshotRequested: Bool { queue.sync { wantsSnapshot } }
 
     /// Starts the self-timer, then takes the photo at 0. `seconds <= 0` takes the photo now. Call on main.
     func take(after seconds: Int) {
@@ -135,21 +145,25 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
         guard seconds > 0 else { take(); return }
         countdownState = Countdown(seconds: seconds)
         countdown = seconds
-        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tickCountdown() }
+        stopBeats = clock { [weak self] in self?.tickCountdown() }
+    }
+
+    static func systemClock(_ beat: @escaping () -> Void) -> () -> Void {
+        let t = Timer(timeInterval: 1, repeats: true) { _ in beat() }
         RunLoop.main.add(t, forMode: .common)
-        countdownTimer = t
+        return { t.invalidate() }
     }
 
     /// Idempotent. Stops a running countdown. No photo is taken.
     func cancelCountdown() {
-        countdownTimer?.invalidate()
-        countdownTimer = nil
+        stopBeats?()
+        stopBeats = nil
         countdownState = nil
         countdown = nil
     }
 
-    /// One second passed. Internal so the selftest can drive it without waiting.
-    func tickCountdown() {
+    /// One second passed.
+    private func tickCountdown() {
         guard wanted, phase == .live, var state = countdownState else { cancelCountdown(); return }
         let fire = state.tick()
         countdownState = state
@@ -161,52 +175,18 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
         cancelCountdown()
         captured = nil
         phase = .requesting
-        startSession()
+        source.start()
     }
 
-    private func startSession() {
-        queue.async {
-            if !self.configured {
-                guard self.configure() else { DispatchQueue.main.async { if self.wanted { self.phase = .failed } }; return }
-                self.configured = true
-            }
-            if !self.session.isRunning { self.session.startRunning() }
-            DispatchQueue.main.async { if self.wanted && self.phase == .requesting { self.phase = .live } }
+    /// Main. A source may deliver late: every case checks `wanted` (and the phase) as the old hop-to-main blocks did.
+    private func handle(_ event: CaptureEvent) {
+        switch event {
+        case .ready: if wanted && phase == .requesting { phase = .live }
+        case .frame(let image):
+            guard wanted, phase == .live else { return }
+            captured = image
+            phase = .captured
+        case .failed: if wanted { phase = .failed }
         }
-    }
-
-    /// Queue only.
-    private func configure() -> Bool {
-        guard let device = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: device) else { return false }
-        session.beginConfiguration()
-        defer { session.commitConfiguration() }
-        if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
-        let output = AVCaptureVideoDataOutput()
-        output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-        output.alwaysDiscardsLateVideoFrames = true
-        output.setSampleBufferDelegate(self, queue: queue)
-        guard session.canAddInput(input), session.canAddOutput(output) else { return false }
-        session.addInput(input)
-        session.addOutput(output)
-        return true
-    }
-
-    // Runs on `queue`.
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard wantsSnapshot, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        wantsSnapshot = false
-        guard let raw = ciContext.createCGImage(CIImage(cvPixelBuffer: buffer), from: CIImage(cvPixelBuffer: buffer).extent),
-              let img = mirroredCrop(raw, aspect: 4.0 / 3.0) else {
-            DispatchQueue.main.async { if self.wanted { self.phase = .failed } }
-            return
-        }
-        let ns = NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height))
-        DispatchQueue.main.async {
-            guard self.wanted, self.phase == .live else { return }
-            self.captured = ns
-            self.phase = .captured
-        }
-        // LED off while the still is shown. Hop out of the callback first: stopRunning inside it can deadlock.
-        queue.async { if self.session.isRunning { self.session.stopRunning() } }
     }
 }

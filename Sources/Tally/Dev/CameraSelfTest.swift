@@ -3,6 +3,36 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
+/// A camera that does nothing on its own. The test plays its events by hand, in the order it wants.
+private final class FakeCaptureSource: CaptureSource {
+    var onEvent: ((CaptureEvent) -> Void)?
+    var previewSession: AVCaptureSession? { nil }
+    var inputs = CameraGateInputs(bundled: true, status: .authorized, hasDevice: true)   // default: go
+    var starts = 0, stops = 0, snapshotRequests = 0, gateReads = 0, accessRequests = 0
+    var pendingAccess: ((Bool) -> Void)?
+    func gateInputs() -> CameraGateInputs { gateReads += 1; return inputs }
+    func requestAccess(_ completion: @escaping (Bool) -> Void) { accessRequests += 1; pendingAccess = completion }
+    func start() { starts += 1 }
+    func stop() { stops += 1 }
+    func requestSnapshot() { snapshotRequests += 1 }
+    func emit(_ e: CaptureEvent) { onEvent?(e) }            // the test plays the adapter's hop: main, synchronous
+    func answerAccess(_ granted: Bool) { pendingAccess?(granted); pendingAccess = nil }
+}
+
+/// A clock the test beats by hand. It keeps the last `beat`, so a stray or late beat can be played after cancel.
+private final class FakeClock {
+    var beat: (() -> Void)?
+    var starts = 0, cancels = 0
+    func make(_ b: @escaping () -> Void) -> () -> Void { starts += 1; beat = b; return { [self] in cancels += 1 } }
+}
+
+// What the fake source reports for each gate outcome. The real `CameraGate.gate` still decides.
+private let go = CameraGateInputs(bundled: true, status: .authorized, hasDevice: true)
+private let ask = CameraGateInputs(bundled: true, status: .notDetermined, hasDevice: true)
+private let denied = CameraGateInputs(bundled: true, status: .denied, hasDevice: true)
+private let noDevice = CameraGateInputs(bundled: true, status: .authorized, hasDevice: false)
+private func unbundled(_ status: AVAuthorizationStatus) -> CameraGateInputs { CameraGateInputs(bundled: false, status: status, hasDevice: false) }
+
 @MainActor
 enum CameraSelfTest {
     static func run(_ check: (Bool, String) -> Void) {
@@ -124,6 +154,18 @@ enum CameraSelfTest {
         check(fires == [false, false, true, false] && cd.remaining == 0, "countdown fires once at 0, never early, never twice")
         var zero = Countdown(seconds: 0)
         check(!zero.tick() && zero.remaining == 0 && Countdown(seconds: -4).remaining == 0, "countdown of 0 or less never fires")
+        struct Rig { let cam: CameraController; let fake: FakeCaptureSource; let clock: FakeClock }
+        func rig(_ inputs: CameraGateInputs? = nil) -> Rig {   // a new fake and clock, and a controller wired to them
+            let fake = FakeCaptureSource(), clock = FakeClock()
+            if let inputs { fake.inputs = inputs }
+            return Rig(cam: CameraController(source: fake, clock: clock.make), fake: fake, clock: clock)
+        }
+        func liveRig() -> Rig {                                // started and answered ready: phase == .live
+            let r = rig()
+            r.cam.start()
+            r.fake.emit(.ready)
+            return r
+        }
         let cam = CameraController()
         cam.take(after: 3)
         check(cam.countdown == nil, "take(after:) does nothing when the camera is not live")
@@ -131,39 +173,142 @@ enum CameraSelfTest {
         check(cam.phase == .unbundled, "(setup) controller starts without touching the camera")
         cam.take(after: 3)
         check(cam.countdown == nil, "take(after:) does nothing in a phase that is not live")
-        cam.phase = .live
-        cam.take(after: 3)
-        check(cam.countdown == 3, "take(after:) starts the countdown at the chosen seconds")
-        cam.take(after: 10)
-        check(cam.countdown == 3, "a second Take during a countdown does not restart it")
-        cam.tickCountdown()
-        check(cam.countdown == 2 && !cam.snapshotRequested, "countdown shows 2 and takes no photo early")
-        cam.cancelCountdown()
-        check(cam.countdown == nil && !cam.snapshotRequested, "Cancel timer stops the countdown and takes no photo")
-        cam.cancelCountdown()
-        check(cam.countdown == nil, "cancelling twice is safe")
-        cam.take(after: 2)
-        cam.tickCountdown(); cam.tickCountdown()
-        check(cam.countdown == nil && cam.snapshotRequested, "the photo is taken when the countdown reaches 0")
-        cam.tickCountdown()
-        check(cam.countdown == nil, "a stray tick after the photo does nothing")
-        cam.stop(); cam.start(); cam.phase = .live
-        cam.take(after: 3)
         cam.stop()
-        check(cam.countdown == nil && !cam.snapshotRequested, "stop (Cancel, Esc, popover close) cancels the countdown, no photo")
-        cam.tickCountdown()
-        check(cam.countdown == nil && !cam.snapshotRequested, "a late tick after stop takes no photo")
-        cam.take()
-        check(!cam.snapshotRequested, "take() after stop leaves no snapshot request behind")
-        cam.start(); cam.phase = .live
-        cam.take(after: 3)
-        cam.phase = .captured
-        cam.tickCountdown()
-        check(cam.countdown == nil && !cam.snapshotRequested, "countdown ends if the camera leaves the live phase")
-        cam.start(); cam.phase = .live
-        cam.take(after: 0)
-        check(cam.countdown == nil && cam.snapshotRequested, "timer Off takes the photo at once")
-        cam.stop()
+        var r = liveRig()
+        r.cam.take(after: 3)
+        check(r.cam.countdown == 3, "take(after:) starts the countdown at the chosen seconds")
+        r.cam.take(after: 10)
+        check(r.cam.countdown == 3, "a second Take during a countdown does not restart it")
+        r.clock.beat?()
+        check(r.cam.countdown == 2 && r.fake.snapshotRequests == 0, "countdown shows 2 and takes no photo early")
+        r.cam.cancelCountdown()
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "Cancel timer stops the countdown and takes no photo")
+        r.cam.cancelCountdown()
+        check(r.cam.countdown == nil, "cancelling twice is safe")
+        r.cam.take(after: 2)
+        r.clock.beat?(); r.clock.beat?()
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 1, "the photo is taken when the countdown reaches 0")
+        r.clock.beat?()
+        check(r.cam.countdown == nil, "a stray tick after the photo does nothing")
+        r = liveRig()
+        r.cam.take(after: 3)
+        r.cam.stop()
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "stop (Cancel, Esc, popover close) cancels the countdown, no photo")
+        r.clock.beat?()
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "a late tick after stop takes no photo")
+        r.cam.take()
+        check(r.fake.snapshotRequests == 0, "take() after stop leaves no snapshot request behind")
+        r = liveRig()
+        r.cam.take(after: 3)
+        r.fake.emit(.failed)
+        r.clock.beat?()
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 0, "countdown ends if the camera leaves the live phase")
+        r = liveRig()
+        r.cam.take(after: 0)
+        check(r.cam.countdown == nil && r.fake.snapshotRequests == 1, "timer Off takes the photo at once")
+        let realFake = FakeCaptureSource()
+        let realCam = CameraController(source: realFake)   // default clock: a real Timer on the main run loop
+        realCam.start(); realFake.emit(.ready)
+        realCam.take(after: 3)
+        let deadline = Date().addingTimeInterval(2.5)
+        while realCam.countdown == 3 && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        check(realCam.countdown != nil && realCam.countdown! < 3, "the real clock ticks the countdown down")
+        realCam.stop()
+        check(realCam.countdown == nil, "the real clock stops when the countdown is cancelled")
+
+        // 4b. Gate and permission paths, through the fake source (no hardware).
+        r = rig(denied)
+        r.cam.start()
+        check(r.cam.phase == .denied && r.fake.starts == 0 && r.fake.accessRequests == 0, "denied: start shows the denied phase and never starts the source")
+        r = rig(noDevice)
+        r.cam.start()
+        check(r.cam.phase == .noDevice && r.fake.starts == 0 && r.fake.accessRequests == 0, "no device: start shows the noDevice phase and never starts the source")
+        var unbundledOK = true
+        for status in [AVAuthorizationStatus.notDetermined, .authorized] {
+            r = rig(unbundled(status))
+            r.cam.start()
+            unbundledOK = unbundledOK && r.cam.phase == .unbundled && r.fake.starts == 0 && r.fake.accessRequests == 0
+        }
+        check(unbundledOK, "unbundled: start never starts the source and never asks for access")
+        r = rig(go)
+        r.cam.start()
+        let waiting = r.cam.phase == .requesting && r.fake.starts == 1 && r.fake.accessRequests == 0
+        r.fake.emit(.ready)
+        check(waiting && r.cam.phase == .live, "authorized: start starts the source once and waits for ready")
+        r = rig(ask)
+        r.cam.start()
+        let asked = r.cam.phase == .requesting && r.fake.accessRequests == 1 && r.fake.starts == 0
+        r.fake.answerAccess(true)
+        let startedAfterYes = r.fake.starts == 1
+        r.fake.emit(.ready)
+        check(asked && startedAfterYes && r.cam.phase == .live, "first run asks, and a yes starts the source")
+        r = rig(ask)
+        r.cam.start()
+        r.fake.answerAccess(false)
+        check(r.cam.phase == .denied && r.fake.starts == 0, "first run asks, and a no shows the denied phase")
+        r = rig(ask)
+        r.cam.start(); r.cam.stop()
+        r.fake.answerAccess(true)
+        let yesAfterStop = r.fake.starts == 0
+        r = rig(ask)
+        r.cam.start(); r.cam.stop()
+        r.fake.answerAccess(false)
+        check(yesAfterStop && r.cam.phase != .denied, "an answer to the permission prompt after stop is ignored")
+        r = rig(go)
+        r.cam.start(); r.cam.start(); r.cam.start()
+        check(r.fake.starts == 1 && r.fake.gateReads == 1, "start is idempotent: a second start does not start the source again")
+
+        // 4c. Phase machine and late events, through the fake source (no hardware).
+        func capturedRig() -> Rig {                            // live, one Take, the still arrived
+            let c = liveRig()
+            c.cam.take()
+            c.fake.emit(.frame(big))
+            return c
+        }
+        r = liveRig()
+        r.cam.take(after: 3)
+        r.cam.stop()
+        check(r.cam.countdown == nil && r.fake.stops == 1 && r.clock.cancels == 1 && r.fake.snapshotRequests == 0,
+              "stop during a countdown cancels it and stops the source once")
+        r = liveRig()
+        r.cam.take(); r.cam.stop()
+        r.fake.emit(.frame(big))
+        check(r.cam.captured == nil && r.cam.phase != .captured, "a still that arrives after stop is ignored")
+        r = rig(go)
+        r.cam.start()
+        r.fake.emit(.frame(big))
+        check(r.cam.captured == nil && r.cam.phase == .requesting, "a still that arrives when the camera is not live is ignored")
+        r = capturedRig()
+        check(r.cam.captured === big && r.cam.phase == .captured && r.fake.snapshotRequests == 1, "a still while live is kept and the phase becomes captured")
+        check(r.fake.stops == 0, "the controller does not stop the source after a still (the adapter turns the camera light off)")
+        r.cam.retake()
+        let retaken = r.cam.captured == nil && r.cam.phase == .requesting && r.fake.starts == 2
+        r.fake.emit(.ready)
+        check(retaken && r.cam.phase == .live, "retake restarts the source and clears the still")
+        r = capturedRig()
+        r.cam.stop(); r.cam.retake()
+        check(r.fake.starts == 1, "retake after stop does not restart the source")
+        r = capturedRig()
+        r.cam.stop(); r.cam.start()
+        check(r.cam.captured == nil && r.cam.phase == .requesting, "start clears an old still")
+        r = rig(go)
+        r.cam.start()
+        r.fake.emit(.failed)
+        check(r.cam.phase == .failed, "a failure from the source while starting shows the failed phase")
+        r = liveRig()
+        r.fake.emit(.failed)
+        check(r.cam.phase == .failed, "a runtime error while live shows the failed phase")
+        r = liveRig()
+        r.cam.stop()
+        r.fake.emit(.failed)
+        check(r.cam.phase != .failed, "a failure after stop is ignored")
+        r = rig(go)
+        r.cam.start(); r.cam.take()
+        check(r.fake.snapshotRequests == 0, "take() before the camera is live leaves no snapshot request")
+        r = rig(go)
+        r.cam.start(); r.cam.stop()
+        r.fake.emit(.ready)
+        check(r.cam.phase == .requesting, "a late ready after stop is ignored")
 
         // 5. Camera card layout: same height with and without a countdown.
         func cardHeight(_ countdown: Int?, _ scheme: ColorScheme) -> Int {
