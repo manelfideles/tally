@@ -268,7 +268,7 @@ enum ChallengeSelfTest {
 
         // MARK: Store log edits and save
 
-        let cel = Store(storage: nil)
+        let cel = Store(persistence: MemoryPersistence())
         cel.preset = .custom
         cel.customHabits = [Habit(title: "A"), Habit(title: "B")]
         let first = cel.customHabits[0].id, second = cel.customHabits[1].id
@@ -276,14 +276,14 @@ enum ChallengeSelfTest {
         let quiet = cel.celebration == nil
         cel.toggle(second)
         check(quiet && cel.celebration?.day == cel.today, "store: completing the day starts the celebration for that day")
-        let pic = Store(storage: nil)
+        let pic = Store(persistence: MemoryPersistence())
         pic.preset = .custom
         pic.customHabits = [Habit(title: "Pic", kind: .photo)]
         let quietPic = pic.celebration == nil
         pic.setPhoto(pic.customHabits[0].id, SelfTest.bigImage())
         check(quietPic && pic.isComplete(pic.today) && pic.celebration?.day == pic.today, "store: a photo that completes the day starts the celebration")
 
-        let saver = Store(storage: Storage(dir: SelfTest.scratchDir("challenge")))
+        let saver = Store(persistence: DiskPersistence(dir: SelfTest.scratchDir("challenge")))
         saver.preset = .custom
         saver.toggle(saver.customHabits[0].id)
         saver.customHabits[0].title = "Renamed"
@@ -316,20 +316,20 @@ enum ChallengeSelfTest {
 
         let todayStart = cal.startOfDay(for: .now)
         let fourDaysAgo = cal.date(byAdding: .day, value: -4, to: todayStart)!
-        let live = Store(storage: nil)
+        let live = Store(persistence: MemoryPersistence())
         live.startDate = fourDaysAgo
         check(live.today == 5 && live.today == Challenge(startDate: live.startDate, now: { .now }).today,
               "store: real clock gives the same today as a Challenge on the real clock")
-        let mover = Store(storage: nil)
+        let mover = Store(persistence: MemoryPersistence())
         mover.selectedDay = 1
         mover.startDate = fourDaysAgo
         check(mover.selectedDay == mover.today && mover.today == 5, "store: changing startDate moves the selected day to today")
-        let custom = Store(storage: nil)
+        let custom = Store(persistence: MemoryPersistence())
         custom.preset = .custom
         let habitCount = custom.habits.count
         custom.customHabits.append(Habit(title: "Extra"))
         check(custom.habits.count == habitCount + 1, "store: editing customHabits changes habits on the Custom preset")
-        let signals = Store(storage: nil)
+        let signals = Store(persistence: MemoryPersistence())
         var sent = 0
         let sub = signals.objectWillChange.sink { sent += 1 }
         var grew: [Bool] = []
