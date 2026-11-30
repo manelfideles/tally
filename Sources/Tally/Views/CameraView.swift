@@ -78,7 +78,7 @@ struct CameraView: View {
             switch camera.phase {
             case .requesting: ZStack { Rectangle().fill(theme.card); ProgressView().controlSize(.small) }
             case .live:
-                CameraPreview(session: camera.session).scaleEffect(x: -1, y: 1)   // mirrored like Photo Booth
+                CameraPreview(session: camera.previewSession).scaleEffect(x: -1, y: 1)   // mirrored like Photo Booth
             case .captured:
                 if let img = camera.captured {
                     Image(nsImage: img).resizable().scaledToFill().frame(width: 304, height: 228).clipped()   // already mirrored
@@ -170,7 +170,7 @@ struct CameraView: View {
 
 /// Hosts an `AVCaptureVideoPreviewLayer`. Created and configured on main only.
 private struct CameraPreview: NSViewRepresentable {
-    let session: AVCaptureSession
+    let session: AVCaptureSession?
 
     func makeNSView(context: Context) -> PreviewNSView {
         let v = PreviewNSView()

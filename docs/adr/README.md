@@ -9,3 +9,7 @@ A record is never edited after it is accepted; a later record supersedes it inst
 | 0002 | Webcam capture | accepted |
 | 0003 | Open at login | accepted |
 | 0004 | Camera timer | accepted |
+| 0005 | Challenge module | accepted |
+| 0006 | Persistence seam and photo library | accepted |
+| 0007 | Reminder scheduler seam | accepted |
+| 0008 | Camera capture seam | accepted |

@@ -9,7 +9,15 @@ if CommandLine.arguments.contains("--screenshots") {
 }
 
 if CommandLine.arguments.contains("--selftest") {
-    exit(MainActor.assumeIsolated { SelfTest.run() } ? 0 : 1)
+    let area = argValue("--selftest").flatMap { $0.hasPrefix("--") ? nil : $0 }
+    let code: Int32 = MainActor.assumeIsolated {
+        if let area, !SelfTest.areas.contains(area) {
+            fputs("unknown selftest area '\(area)'. Known areas: \(SelfTest.areas.joined(separator: ", "))\n", stderr)
+            return 2
+        }
+        return SelfTest.run(area: area) ? 0 : 1
+    }
+    exit(code)
 }
 
 TallyApp.main()

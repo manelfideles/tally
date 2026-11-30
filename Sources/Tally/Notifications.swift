@@ -1,7 +1,6 @@
 import Foundation
 import AppKit
 import Combine
-import UserNotifications
 
 /// One alert the app wants the system to show.
 struct PlannedNotification: Equatable {
@@ -12,7 +11,7 @@ struct PlannedNotification: Equatable {
     var body: String
 }
 
-/// Decides which alerts to schedule. Pure: it never touches `UNUserNotificationCenter`,
+/// Decides which alerts to schedule. Pure: it never touches the notification center,
 /// so the self-test can check it in an unbundled binary.
 enum ReminderPlanner {
     static let idPrefix = "tally.reminder."
@@ -75,24 +74,47 @@ enum AlertStatus: Equatable { case unknown, unbundled, notDetermined, authorized
 extension AlertStatus {
     /// A binary without a bundle id (`make run`) can not use the notification center.
     static func initial(bundleIdentifier: String?) -> AlertStatus { bundleIdentifier == nil ? .unbundled : .unknown }
-
-    static func from(_ s: UNAuthorizationStatus) -> AlertStatus {
-        switch s {
-        case .authorized, .provisional: return .authorized
-        case .denied: return .denied
-        case .notDetermined: return .notDetermined
-        default: return .notDetermined
-        }
-    }
 }
 
-/// The only place that calls `UNUserNotificationCenter`. Every entry point checks `isBundled` first:
-/// the center raises an exception in an unbundled binary (`make run`).
+/// The seam under the scheduler: what it needs from the system notification center, and nothing more.
+/// It names no `UserNotifications` type. Every completion runs on the MAIN thread (the adapter hops there).
+/// The real adapter is `SystemNotificationService`; the self-test uses a fake.
+protocol NotificationService {
+    /// Reads the permission. Contract: it only yields .notDetermined, .authorized or .denied.
+    /// Never .unknown or .unbundled.
+    func authorizationStatus(_ completion: @escaping (AlertStatus) -> Void)
+
+    /// Shows the system permission prompt (alert + sound). `completion` runs after the user answered.
+    /// It carries nothing: the caller re-reads the status.
+    func requestAuthorization(_ completion: @escaping () -> Void)
+
+    /// Identifiers of ALL pending requests (any prefix).
+    func pendingIdentifiers(_ completion: @escaping ([String]) -> Void)
+
+    /// Removes pending requests by id. Synchronous. Called even with `[]`.
+    func removePending(identifiers: [String])
+
+    /// Schedules one plan item: title, body, default sound, non-repeating calendar trigger.
+    /// Fire and forget: the adapter reports add errors.
+    func add(_ notification: PlannedNotification)
+}
+
+/// What the scheduler needs from the model. Three closures; nothing else.
+struct ReminderInput {
+    var plan: () -> [PlannedNotification]     // the alerts that should be pending now
+    var anyReminderOn: () -> Bool             // is at least one reminder switched on
+    var report: (AlertStatus) -> Void         // tells the model the permission changed
+}
+
+/// Decides when to ask for permission, when to clear pending alerts, when to skip an equal plan
+/// and which call wins. It talks to the system only through a `NotificationService` and reads the
+/// model only through a `ReminderInput`. It never exists in an unbundled binary: its owner checks `isBundled` first.
 final class ReminderAlerts {
     static var isBundled: Bool { Bundle.main.bundleIdentifier != nil }
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
 
-    private weak var store: Store?
+    private let service: NotificationService
+    private let input: ReminderInput
     private var cancellables = Set<AnyCancellable>()
     private var status: AlertStatus = .unknown
     private var lastScheduledPlan: [PlannedNotification]?
@@ -101,25 +123,24 @@ final class ReminderAlerts {
     private var isRequesting = false
     private var didRequest = false
 
-    /// Reads the permission, wires the triggers (changes, day change, time zone, app active) and runs a first pass.
-    func start(store: Store) {
-        guard Self.isBundled else { return }
-        self.store = store
+    init(service: NotificationService, input: ReminderInput) {
+        self.service = service
+        self.input = input
+    }
+
+    /// Wires the triggers (changes, day change, time zone, app active) and runs a first pass.
+    /// This is the only place with Combine and `NSApplication`. The timing is not self-tested.
+    func start(changes: AnyPublisher<Void, Never>) {
         let nc = NotificationCenter.default
-        // `objectWillChange` fires before the change lands; the 1 s debounce lets the state settle.
+        // `changes` fires before the change lands; the 1 s debounce lets the state settle.
         // Day or time zone changes force a reschedule: the plan can look equal while real fire times differ.
         Publishers.Merge3(
-            store.objectWillChange.map { false },
+            changes.map { false },
             nc.publisher(for: .NSCalendarDayChanged).map { _ in true },
             nc.publisher(for: .NSSystemTimeZoneDidChange).map { _ in true })
-            .handleEvents(receiveOutput: { [weak self] force in if force { self?.forceNext = true } })
+            .handleEvents(receiveOutput: { [weak self] force in self?.noteTrigger(force: force) })
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                let force = self.forceNext
-                self.forceNext = false
-                self.pass(force: force)
-            }
+            .sink { [weak self] _ in self?.settle() }
             .store(in: &cancellables)
         nc.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.refreshStatus() }
@@ -127,17 +148,28 @@ final class ReminderAlerts {
         refreshStatus()
     }
 
+    /// One trigger event, before the debounce. A forced event stays forced until `settle()`.
+    func noteTrigger(force: Bool) {
+        if force { forceNext = true }
+    }
+
+    /// The debounce fired: read and clear the sticky force flag, then run a pass.
+    func settle() {
+        let force = forceNext
+        forceNext = false
+        pass(force: force)
+    }
+
     /// Re-reads the system permission, then runs a pass.
     func refreshStatus() {
-        guard Self.isBundled else { return }
-        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
-            let new = AlertStatus.from(settings.authorizationStatus)
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if new != self.status { self.status = new; self.lastScheduledPlan = nil }
-                if self.store?.alertStatus != new { self.store?.alertStatus = new }
-                self.pass(force: false)
+        service.authorizationStatus { [weak self] new in
+            guard let self else { return }
+            if new != self.status {
+                self.status = new
+                self.lastScheduledPlan = nil
+                self.input.report(new)
             }
+            self.pass(force: false)
         }
     }
 
@@ -145,10 +177,10 @@ final class ReminderAlerts {
 
     // MARK: pass
 
-    private func pass(force: Bool) {
-        guard Self.isBundled, let store else { return }
+    /// Internal so the self-test can call it without Combine timing.
+    func pass(force: Bool) {
         if status == .unknown { refreshStatus(); return }
-        if status == .notDetermined && !store.activeReminders.isEmpty && !didRequest {
+        if status == .notDetermined && input.anyReminderOn() && !didRequest {
             requestPermission()
             return
         }
@@ -158,7 +190,7 @@ final class ReminderAlerts {
             lastScheduledPlan = []
             return
         }
-        let plan = store.reminderPlan()
+        let plan = input.plan()
         if !force && plan == lastScheduledPlan { return }
         lastScheduledPlan = plan
         reschedule(plan)
@@ -169,11 +201,9 @@ final class ReminderAlerts {
         guard !isRequesting else { return }
         isRequesting = true
         didRequest = true
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] _, _ in
-            DispatchQueue.main.async {
-                self?.isRequesting = false
-                self?.refreshStatus()
-            }
+        service.requestAuthorization { [weak self] in
+            self?.isRequesting = false
+            self?.refreshStatus()
         }
     }
 
@@ -181,23 +211,11 @@ final class ReminderAlerts {
     private func reschedule(_ plan: [PlannedNotification]) {
         generation += 1
         let gen = generation
-        let center = UNUserNotificationCenter.current()
-        center.getPendingNotificationRequests { [weak self] pending in
-            let stale = pending.map(\.identifier).filter { $0.hasPrefix(ReminderPlanner.idPrefix) }
-            DispatchQueue.main.async {
-                guard let self, gen == self.generation else { return }
-                center.removePendingNotificationRequests(withIdentifiers: stale)
-                for n in plan {
-                    let content = UNMutableNotificationContent()
-                    content.title = n.title
-                    content.body = n.body
-                    content.sound = .default
-                    let trigger = UNCalendarNotificationTrigger(dateMatching: n.components, repeats: false)
-                    center.add(UNNotificationRequest(identifier: n.id, content: content, trigger: trigger)) { error in
-                        if let error { print("tally: could not schedule \(n.id): \(error.localizedDescription)") }
-                    }
-                }
-            }
+        service.pendingIdentifiers { [weak self] ids in
+            guard let self, gen == self.generation else { return }
+            let stale = ids.filter { $0.hasPrefix(ReminderPlanner.idPrefix) }
+            self.service.removePending(identifiers: stale)
+            for n in plan { self.service.add(n) }
         }
     }
 }

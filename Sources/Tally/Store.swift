@@ -10,8 +10,8 @@ struct HabitEntry: Identifiable {
     var photo: NSImage?
 
     var id: UUID { habit.id }
-    var isDone: Bool { habit.kind == .photo ? photo != nil : progress >= habit.goal - 0.0001 }
-    var fraction: Double { habit.kind == .photo ? (photo == nil ? 0 : 1) : min(progress / max(habit.goal, 0.0001), 1) }
+    var isDone: Bool { habit.isDone(progress: progress, hasPhoto: photo != nil) }
+    var fraction: Double { habit.fraction(progress: progress, hasPhoto: photo != nil) }
     var counterText: String { "\(fmt(progress)) / \(fmt(habit.goal)) \(habit.unit)" }
 }
 
@@ -23,15 +23,22 @@ enum PendingConfirm: Equatable {
 
 final class Store: ObservableObject {
     /// The app's store, saved to disk.
-    static let live = Store(storage: Storage())
+    static let live = Store(persistence: DiskPersistence())
 
     // saved
-    @Published var preset: Preset
-    @Published var startDate: Date { didSet { selectedDay = today } }
-    @Published var customHabits: [Habit]
+    /// The calendar and progress rules, with the four saved challenge fields. One source of truth:
+    /// every write to `preset`, `startDate`, `customHabits` or `logs` below writes this, so one change = one signal.
+    @Published private(set) var challenge: Challenge
     @Published var reminders: [Reminder]
-    @Published var logs: [String: DayLog]
     @Published var cameraTimer: CameraTimer
+
+    var preset: Preset { get { challenge.preset } set { challenge.preset = newValue } }
+    var startDate: Date {
+        get { challenge.startDate }
+        set { challenge.startDate = newValue; selectedDay = today }   // a new start date moves the view to today
+    }
+    var customHabits: [Habit] { get { challenge.customHabits } set { challenge.customHabits = newValue } }
+    var logs: [String: DayLog] { get { challenge.logs } set { challenge.logs = newValue } }
 
     // UI only
     @Published var selectedDay: Int = 1
@@ -43,24 +50,28 @@ final class Store: ObservableObject {
     @Published var celebration: (day: Int, at: Date)? = nil
     var frozenCelebration: Double? = nil   // snapshots only
 
-    let totalDays = 75
-    private let storage: Storage?
-    private var photoCache: [String: NSImage] = [:]
+    var totalDays: Int { Challenge.totalDays }
+    private let persistence: any Persistence
+    private let photos: PhotoLibrary
     private var autosave: AnyCancellable?
     private var alerts: ReminderAlerts?
 
-    /// `storage == nil` keeps everything in memory (snapshots, previews).
-    init(storage: Storage?) {
-        self.storage = storage
-        let saved = storage?.load()
-        preset = saved?.preset ?? .hard75
-        startDate = saved?.startDate ?? Calendar.current.startOfDay(for: .now)
-        customHabits = saved?.customHabits ?? Habit.customStarter
-        reminders = saved?.reminders ?? Reminder.defaults
-        logs = saved?.logs ?? [:]
-        cameraTimer = CameraTimer(saved: saved?.cameraTimer?.value)
+    /// `MemoryPersistence` keeps everything in memory (snapshots, previews) and is never autosaved.
+    init(persistence: any Persistence) {
+        self.persistence = persistence
+        photos = PhotoLibrary(persistence)
+        let saved = persistence.load() ?? .firstRun()
+        challenge = Challenge(preset: saved.preset,
+                              startDate: saved.startDate,
+                              customHabits: saved.customHabits,
+                              logs: saved.logs,
+                              now: { .now })
+        reminders = saved.reminders
+        cameraTimer = CameraTimer(saved: saved.cameraTimer?.value)
         selectedDay = today
-        if storage != nil {
+        // A photo habit is done only when its file loads. The photo cache stays in PhotoLibrary, so Challenge asks.
+        challenge.hasPhoto = { [weak self] name in self?.photos.image(named: name) != nil }
+        if persistence.isDurable {
             autosave = objectWillChange
                 .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
                 .sink { [weak self] in self?.save() }
@@ -68,58 +79,48 @@ final class Store: ObservableObject {
     }
 
     func save() {
-        guard let storage else { return }
-        // Today's log always records the habits that apply today.
-        let k = key(today)
-        if logs[k] != nil && logs[k]?.habits != habits { logs[k]?.habits = habits }
-        storage.save(TallyData(preset: preset, startDate: startDate, customHabits: customHabits, reminders: reminders, logs: logs, cameraTimer: LenientInt(cameraTimer.rawValue)))
+        // Today's log always records the habits that apply today. Write back only on a real change:
+        // an unconditional write would signal, autosave would run again, and that would loop.
+        var c = challenge
+        if c.recordTodayHabits() { challenge = c }
+        persistence.save(snapshot)
+    }
+
+    /// With the read block in `init`, the only place that copies fields between `TallyData` and `Store`.
+    private var snapshot: TallyData {
+        TallyData(preset: preset, startDate: startDate, customHabits: customHabits, reminders: reminders, logs: logs, cameraTimer: LenientInt(cameraTimer.rawValue))
     }
 
     // MARK: days
 
-    /// The habits of the current program (they apply today and in the future).
-    var habits: [Habit] { preset == .hard75 ? Habit.hard75 : customHabits }
-
-    /// The habits that applied on a given day: past days keep their own copy.
-    func habits(on day: Int) -> [Habit] {
-        day == today ? habits : (logs[key(day)]?.habits ?? habits)
-    }
-
-    /// Today's challenge day number (1...75).
-    var today: Int {
-        let d = (Calendar.current.dateComponents([.day], from: startDate, to: Calendar.current.startOfDay(for: .now)).day ?? 0) + 1
-        return max(1, min(totalDays, d))
-    }
+    /// The calendar and progress rules live in `Challenge`; these members keep the names the Views use.
+    var habits: [Habit] { challenge.habits }
+    func habits(on day: Int) -> [Habit] { challenge.habits(on: day) }
+    var today: Int { challenge.today }
     var isViewingToday: Bool { selectedDay == today }
-    func date(of day: Int) -> Date { Calendar.current.date(byAdding: .day, value: day - 1, to: startDate)! }
-    func key(_ day: Int) -> String { date(of: day).dayKey }
-    var endDate: Date { date(of: totalDays) }
+    func date(of day: Int) -> Date { challenge.date(of: day) }
+    func key(_ day: Int) -> String { challenge.key(day) }
+    var endDate: Date { challenge.endDate }
 
     func entries(_ day: Int) -> [HabitEntry] {
         let log = logs[key(day)]
         return habits(on: day).map { h in
             HabitEntry(habit: h, progress: log?.progress[h.id.uuidString] ?? 0,
-                       photo: log?.photos[h.id.uuidString].flatMap(photo(named:)))
+                       photo: log?.photos[h.id.uuidString].flatMap(photos.image(named:)))
         }
     }
     var entries: [HabitEntry] { entries(selectedDay) }
 
-    func isComplete(_ day: Int) -> Bool { let e = entries(day); return !e.isEmpty && e.allSatisfy(\.isDone) }
-    func fraction(_ day: Int) -> Double { let e = entries(day); return e.isEmpty ? 0 : e.map(\.fraction).reduce(0, +) / Double(e.count) }
-    func doneCount(_ day: Int) -> Int { entries(day).filter(\.isDone).count }
-    func mood(_ day: Int) -> Int? { logs[key(day)]?.mood }
+    func isComplete(_ day: Int) -> Bool { challenge.isComplete(day) }
+    func fraction(_ day: Int) -> Double { challenge.fraction(day) }
+    func doneCount(_ day: Int) -> Int { challenge.doneCount(day) }
+    func mood(_ day: Int) -> Int? { challenge.mood(day) }
 
-    var completedDays: Int { (1...today).filter(isComplete).count }
-    /// Past days with something not logged. A miss never resets the challenge; it stays open to fix.
-    var openDays: [Int] { (1..<today).filter { !isComplete($0) } }
-    var daysToGo: Int { totalDays - today + (isComplete(today) ? 0 : 1) }
-    var streak: Int {
-        var d = isComplete(today) ? today : today - 1
-        var n = 0
-        while d >= 1 && isComplete(d) { n += 1; d -= 1 }
-        return n
-    }
-    var roughDays: Int { (1...today).filter { isComplete($0) && (mood($0) ?? 5) <= 2 }.count }
+    var completedDays: Int { challenge.completedDays }
+    var openDays: [Int] { challenge.openDays }
+    var daysToGo: Int { challenge.daysToGo }
+    var streak: Int { challenge.streak }
+    var roughDays: Int { challenge.roughDays }
 
     func select(_ day: Int) {
         guard cameraHabit == nil else { return }   // the day must not change under an open camera
@@ -128,18 +129,9 @@ final class Store: ObservableObject {
 
     // MARK: logging (always on the selected day)
 
-    func toggle(_ id: UUID) {
-        guard let h = habits(on: selectedDay).first(where: { $0.id == id }) else { return }
-        edit { log in
-            let done = (log.progress[id.uuidString] ?? 0) >= h.goal - 0.0001
-            log.progress[id.uuidString] = done ? 0 : h.goal
-        }
-    }
-    func adjust(_ id: UUID, _ sign: Double) {
-        guard let h = habits(on: selectedDay).first(where: { $0.id == id }) else { return }
-        edit { log in log.progress[id.uuidString] = max(0, min(h.goal, (log.progress[id.uuidString] ?? 0) + sign * h.step)) }
-    }
-    func setMood(_ m: Int) { edit { $0.mood = m } }
+    func toggle(_ id: UUID) { let day = selectedDay; apply(day: day) { $0.toggle(id, on: day) } }
+    func adjust(_ id: UUID, _ sign: Double) { let day = selectedDay; apply(day: day) { $0.adjust(id, sign, on: day) } }
+    func setMood(_ m: Int) { let day = selectedDay; apply(day: day) { $0.setMood(m, on: day) } }
 
     func uploadPhoto(_ id: UUID) {
         NSApp.activate(ignoringOtherApps: true)
@@ -161,39 +153,28 @@ final class Store: ObservableObject {
     }
 
     func setPhoto(_ id: UUID, _ image: NSImage) {
-        let name = "\(key(selectedDay))_\(id.uuidString.prefix(8)).jpg"
-        if let c = compressedJPEG(image) {
-            storage?.writePhoto(c.data, name: name)
-            photoCache[name] = c.image
-        } else {
-            photoCache[name] = image
-        }
+        let name = photos.add(image, dayKey: key(selectedDay), habit: id)
         edit { $0.photos[id.uuidString] = name }
     }
 
     func clearPhoto(_ id: UUID) {
-        if let name = logs[key(selectedDay)]?.photos[id.uuidString] {
-            storage?.deletePhoto(name)
-            photoCache[name] = nil
-        }
+        if let name = logs[key(selectedDay)]?.photos[id.uuidString] { photos.remove(name) }
         edit { $0.photos[id.uuidString] = nil }
-    }
-
-    private func photo(named name: String) -> NSImage? {
-        if let img = photoCache[name] { return img }
-        let img = storage?.readPhoto(name)
-        photoCache[name] = img
-        return img
     }
 
     private func edit(_ f: (inout DayLog) -> Void) {
         let day = selectedDay
-        let wasComplete = isComplete(day)
-        var log = logs[key(day)] ?? DayLog()
-        if log.habits == nil { log.habits = habits(on: day) }
-        f(&log)
-        logs[key(day)] = log
-        if !wasComplete && isComplete(day) { celebrate(day) }
+        apply(day: day) { $0.edit(day: day, f) }
+    }
+
+    /// Runs a Challenge edit on a copy and writes it back only when it changed something.
+    /// One write = one objectWillChange, like the old `logs[key] = log`. A no-op edit sends nothing.
+    private func apply(day: Int, _ f: (inout Challenge) -> Challenge.LogResult) {
+        var c = challenge
+        let result = f(&c)
+        guard result != .unchanged else { return }
+        challenge = c
+        if result == .completedDay { celebrate(day) }
     }
 
     func celebrate(_ day: Int? = nil) {
@@ -222,8 +203,7 @@ final class Store: ObservableObject {
 
     /// One challenge at a time: clears all logs and photos and starts day 1 today.
     private func startNewChallenge(_ p: Preset) {
-        storage?.deleteAllPhotos()
-        photoCache = [:]
+        photos.removeAll()
         logs = [:]
         preset = p
         startDate = Calendar.current.startOfDay(for: .now)
@@ -243,9 +223,14 @@ final class Store: ObservableObject {
     func startReminders() {
         guard alerts == nil else { return }
         guard ReminderAlerts.isBundled else { alertStatus = .unbundled; return }
-        let a = ReminderAlerts()
+        let a = ReminderAlerts(
+            service: SystemNotificationService(),
+            input: ReminderInput(
+                plan: { [weak self] in self?.reminderPlan() ?? [] },
+                anyReminderOn: { [weak self] in !(self?.activeReminders.isEmpty ?? true) },
+                report: { [weak self] s in if self?.alertStatus != s { self?.alertStatus = s } }))
         alerts = a
-        a.start(store: self)
+        a.start(changes: objectWillChange.eraseToAnyPublisher())
     }
 
     /// Re-reads the system permission (a no-op unbundled).
@@ -267,7 +252,7 @@ final class Store: ObservableObject {
 extension Store {
     /// Day 23 of 75 Hard: 22 past days done except two forgotten logs, today half done.
     static func sample() -> Store {
-        let s = Store(storage: nil)
+        let s = Store(persistence: MemoryPersistence())
         s.startDate = Calendar.current.date(byAdding: .day, value: -22, to: Calendar.current.startOfDay(for: .now))!
         let moods = [4, 3, 5, 4, 2, 1, 2, 4, 5, 3, 4, 2, 1, 3, 5, 3, 2, 4, 5, 4, 3, 2]
         let photo = NSImage(systemSymbolName: "person.crop.square.fill", accessibilityDescription: nil)!
@@ -277,7 +262,7 @@ extension Store {
             for h in hard {
                 if h.kind == .photo {
                     let name = "sample-\(d).jpg"
-                    s.photoCache[name] = photo
+                    s.photos.preload(photo, named: name)
                     log.photos[h.id.uuidString] = name
                 } else {
                     log.progress[h.id.uuidString] = h.goal

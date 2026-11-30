@@ -63,6 +63,13 @@ struct TallyData: Codable {
     var cameraTimer: LenientInt? = nil
 }
 
+extension TallyData {
+    /// A first run: no saved file. These are the defaults `Store` used to spell out one by one.
+    static func firstRun() -> TallyData {
+        TallyData(startDate: Calendar.current.startOfDay(for: .now), customHabits: Habit.customStarter, reminders: Reminder.defaults)
+    }
+}
+
 /// An `Int` that decodes to `nil` instead of throwing when the saved value is not a whole number.
 /// Use it for settings where a bad value should fall back to a default, never lose the file.
 struct LenientInt: Codable, Equatable {
