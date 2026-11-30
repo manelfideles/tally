@@ -109,7 +109,7 @@ make run           # or: run from source in debug mode
 | Command | What it does |
 |---|---|
 | `make app` | Builds `build/Tally.app` |
-| `make selftest` | Runs every self-test suite: the 75-day rules, save and load, photos, habit edits, start over, reminder planning and scheduling, camera flow and timer, login states, and that Setup never needs to scroll. Run one suite with `swift run Tally --selftest <area>` (`camera`, `challenge`, `login`, `reminders`, `store`) |
+| `make selftest` | Runs every self-test suite: the 75-day rules, save and load, photos, habit edits, start over, reminder planning and scheduling, camera flow and timer, login states, mood picker clicks, and that Setup never needs to scroll. Run one suite with `swift run Tally --selftest <area>` (`camera`, `challenge`, `login`, `mood`, `reminders`, `store`) |
 | `make screenshots` | Renders the images in `docs/screenshots/` from sample data |
 
 To keep your real data safe while you test, run with `TALLY_DATA_DIR=/some/folder make run`.

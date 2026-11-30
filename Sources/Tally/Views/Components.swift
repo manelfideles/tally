@@ -56,6 +56,9 @@ struct MoodPicker: View {
                     Smiley(level: lvl, size: size, fill: on ? theme.mood(lvl) : nil,
                            stroke: on ? theme.mood(lvl) : theme.muted.opacity(0.35), features: on ? .white : theme.muted)
                         .padding(2)
+                        // An unselected face has no fill, and a plain button only hears clicks on drawn pixels.
+                        // Without this, a click inside the outline falls through. The whole cell is the target.
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
