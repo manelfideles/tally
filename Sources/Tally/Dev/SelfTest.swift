@@ -11,6 +11,7 @@ enum SelfTest {
         ("camera", CameraSelfTest.run),
         ("challenge", ChallengeSelfTest.run),
         ("login", LoginSelfTest.run),
+        ("mood", MoodSelfTest.run),
         ("reminders", ReminderSelfTest.run),
         ("store", StoreSelfTest.run),
     ]
