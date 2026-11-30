@@ -1,6 +1,78 @@
 // DEV TOOL — selftest checks for reminders: the planner, the store plan, alert status, setup layout.
 import AppKit
 import SwiftUI
+import UserNotifications   // value types only; the center itself is never named here
+
+/// A fake notification center. It never returns `.unknown` or `.unbundled` (a synchronous fake that did
+/// would recurse forever through the "status unknown, read it first" rule, as the real contract forbids it).
+private final class FakeNotificationService: NotificationService {
+    var status: AlertStatus                  // what the next status read returns
+    var statusAfterRequest: AlertStatus?     // applied when the permission prompt "is answered"
+    var pending: [String] = []               // ids the "center" holds (foreign ids allowed)
+    var manual = false                       // true: hold completions until step() or flush()
+    private(set) var statusReads = 0, authRequests = 0
+    private(set) var removed: [[String]] = []    // one entry per removePending call, even an empty one
+    private(set) var added: [PlannedNotification] = []
+    private var held: [() -> Void] = []
+
+    init(_ s: AlertStatus) { status = s }
+
+    private func deliver(_ f: @escaping () -> Void) { if manual { held.append(f) } else { f() } }
+
+    func authorizationStatus(_ completion: @escaping (AlertStatus) -> Void) {
+        statusReads += 1
+        let s = status
+        deliver { completion(s) }
+    }
+    func requestAuthorization(_ completion: @escaping () -> Void) {
+        authRequests += 1
+        guard authRequests <= 5 else { return }   // a broken scheduler would loop here; stop it so a check fails, not a crash
+        deliver { [self] in
+            if let s = statusAfterRequest { status = s }
+            completion()
+        }
+    }
+    func pendingIdentifiers(_ completion: @escaping ([String]) -> Void) {
+        let ids = pending                    // snapshot at call time, like the system
+        deliver { completion(ids) }
+    }
+    func removePending(identifiers: [String]) {
+        removed.append(identifiers)
+        pending.removeAll { identifiers.contains($0) }
+    }
+    func add(_ notification: PlannedNotification) {
+        added.append(notification)
+        pending.append(notification.id)
+    }
+
+    /// Runs the OLDEST held completion only.
+    func step() { if !held.isEmpty { held.removeFirst()() } }
+    /// Runs held completions until none are left (also those queued while flushing).
+    func flush() { while !held.isEmpty { step() } }
+}
+
+/// A scheduler wired to the fake, with a plan and a "reminder on" flag the test can change.
+private final class SchedulerHarness {
+    let service: FakeNotificationService
+    var plan: [PlannedNotification] = []
+    var anyOn = false
+    var reports: [AlertStatus] = []
+    lazy var alerts = ReminderAlerts(
+        service: service,
+        input: ReminderInput(plan: { [unowned self] in self.plan },
+                             anyReminderOn: { [unowned self] in self.anyOn },
+                             report: { [unowned self] in self.reports.append($0) }))
+
+    init(_ status: AlertStatus) { service = FakeNotificationService(status) }
+}
+
+/// A plan item with a fixed date. `name` becomes the end of the id.
+private func pn(_ name: String, hour: Int) -> PlannedNotification {
+    PlannedNotification(id: "\(ReminderPlanner.idPrefix)2026-11-29.\(name)",
+                        fireDate: Date(timeIntervalSince1970: Double(hour) * 3600),
+                        components: DateComponents(year: 2026, month: 11, day: 29, hour: hour, minute: 0),
+                        title: "Title \(name)", body: "Body \(name)")
+}
 
 @MainActor
 enum ReminderSelfTest {
@@ -109,5 +181,162 @@ enum ReminderSelfTest {
         check(hs[.denied]!.indices.allSatisfy { hs[.denied]![$0] - hs[.authorized]![$0] <= 56 }
               && hs[.unbundled]!.indices.allSatisfy { hs[.unbundled]![$0] - hs[.authorized]![$0] <= 56 }, "setup layout: hint adds at most 56 pt")
         check(hs[.authorized] == hs[.notDetermined] && hs[.authorized] == hs[.unknown], "setup layout: no hint when authorized or undetermined")
+
+        // 5. Reminder scheduler (fake service). The real center is never touched; the seam is `NotificationService`.
+        let planA = [pn("A", hour: 7), pn("B", hour: 13)]
+        do {   // permission
+            let h = SchedulerHarness(.notDetermined)
+            h.anyOn = true
+            h.alerts.refreshStatus()
+            check(h.service.authRequests == 1, "reminder scheduler: asks permission once while a reminder is on and status is notDetermined")
+            h.alerts.refreshStatus(); h.alerts.refreshStatus(); h.alerts.pass(force: false)
+            check(h.service.authRequests == 1, "reminder scheduler: never asks twice in one launch")
+        }
+        do {
+            let h = SchedulerHarness(.notDetermined)
+            h.anyOn = false
+            h.alerts.refreshStatus()
+            check(h.service.authRequests == 0, "reminder scheduler: no permission request when no reminder is on")
+        }
+        do {
+            var asked = 0
+            for st in [AlertStatus.denied, .authorized] {
+                let h = SchedulerHarness(st)
+                h.anyOn = true
+                h.alerts.refreshStatus()
+                asked += h.service.authRequests
+            }
+            check(asked == 0, "reminder scheduler: no permission request when status is already decided")
+        }
+        do {
+            let h = SchedulerHarness(.notDetermined)
+            h.anyOn = true
+            h.plan = planA
+            h.service.statusAfterRequest = .authorized
+            h.alerts.refreshStatus()
+            check(h.service.statusReads == 2 && h.reports == [.notDetermined, .authorized] && h.service.added == planA,
+                  "reminder scheduler: status is read again after the permission result")
+        }
+        do {
+            let h = SchedulerHarness(.authorized)
+            h.service.manual = true
+            h.plan = planA
+            h.alerts.pass(force: false)
+            let waiting = h.service.statusReads == 1 && h.service.removed.isEmpty && h.service.added.isEmpty
+            h.service.flush()
+            check(waiting && h.service.added == planA, "reminder scheduler: a pass before the status is known reads it first")
+        }
+        do {   // status sink
+            let h = SchedulerHarness(.denied)
+            h.alerts.refreshStatus()
+            h.alerts.refreshStatus()
+            let once = h.reports == [.denied]
+            h.service.status = .authorized
+            h.alerts.refreshStatus()
+            check(once && h.reports == [.denied, .authorized], "reminder scheduler: status is reported on change only")
+        }
+        do {   // clearing when not allowed
+            let h = SchedulerHarness(.denied)
+            h.service.pending = ["tally.reminder.old", "com.other.x"]
+            h.alerts.refreshStatus()
+            check(h.service.removed == [["tally.reminder.old"]], "reminder scheduler: denied clears pending tally.reminder ids once")
+            h.alerts.pass(force: false)
+            h.alerts.refreshStatus()
+            check(h.service.removed.count == 1 && h.service.added.isEmpty, "reminder scheduler: denied does not clear again on later passes")
+            h.alerts.pass(force: true)
+            check(h.service.removed.count == 2, "reminder scheduler: force clears again when denied")
+        }
+        do {
+            let h = SchedulerHarness(.notDetermined)
+            h.anyOn = false
+            h.alerts.refreshStatus()
+            h.alerts.pass(force: false)
+            h.alerts.refreshStatus()
+            check(h.service.removed.count == 1 && h.service.authRequests == 0, "reminder scheduler: notDetermined with no reminder on also clears once")
+        }
+        let planB = [pn("C", hour: 9)]
+        do {   // scheduling
+            let h = SchedulerHarness(.authorized)
+            h.plan = planA
+            h.service.pending = ["tally.reminder.stale", planA[0].id]
+            h.alerts.refreshStatus()
+            check(h.service.added == planA && h.service.removed == [["tally.reminder.stale", planA[0].id]]
+                  && h.service.pending == planA.map(\.id),
+                  "reminder scheduler: an authorized pass removes stale ids, then adds the plan in order")
+            let planA2 = [pn("A", hour: 7), pn("B", hour: 13)]   // equal to planA, built again: value equality, not identity
+            h.plan = planA2
+            h.alerts.pass(force: false)
+            check(h.service.removed.count == 1 && h.service.added.count == planA.count, "reminder scheduler: an equal plan is not rescheduled")
+            h.alerts.pass(force: true)
+            check(h.service.removed.count == 2 && h.service.added.count == 2 * planA.count, "reminder scheduler: force reschedules an equal plan")
+            h.plan = planB
+            h.alerts.pass(force: false)
+            check(h.service.removed.count == 3 && h.service.added.count == 2 * planA.count + 1 && h.service.added.last == planB[0],
+                  "reminder scheduler: a different plan is rescheduled")
+        }
+        do {
+            let h = SchedulerHarness(.authorized)
+            h.plan = planA
+            h.alerts.refreshStatus()
+            h.service.status = .denied
+            h.alerts.refreshStatus()
+            h.service.status = .authorized
+            h.alerts.refreshStatus()
+            // Same for an empty plan: granted while no reminder is on, the first allowed pass still clears stale ids.
+            let e = SchedulerHarness(.notDetermined)
+            e.alerts.refreshStatus()
+            e.service.status = .authorized
+            e.alerts.refreshStatus()
+            check(h.service.added == planA + planA && e.service.removed.count == 2, "reminder scheduler: a status change forgets the last plan")
+        }
+        do {
+            let h = SchedulerHarness(.authorized)
+            h.service.pending = ["tally.reminder.2026-11-28.U", "com.other.1", "tally.reminders.x"]
+            h.alerts.refreshStatus()
+            check(h.service.removed == [["tally.reminder.2026-11-28.U"]] && h.service.pending == ["com.other.1", "tally.reminders.x"],
+                  "reminder scheduler: only tally.reminder. ids are removed")
+        }
+        do {   // newest call wins
+            let h = SchedulerHarness(.authorized)
+            h.service.manual = true
+            h.plan = planA
+            h.alerts.refreshStatus()
+            h.service.step()                    // status delivered: the plan pass asks for the pending ids (read #1, held)
+            h.plan = planB
+            h.alerts.pass(force: true)          // read #2, held
+            h.service.flush()
+            check(h.service.added == planB && h.service.removed.count == 1, "reminder scheduler: a newer pass cancels an older one")
+        }
+        do {   // triggers (no Combine: noteTrigger is one event, settle is the debounce firing)
+            let h = SchedulerHarness(.authorized)
+            h.plan = planA
+            h.alerts.refreshStatus()
+            var (r, a) = (h.service.removed.count, h.service.added.count)
+            func unchanged() -> Bool { h.service.removed.count == r && h.service.added.count == a }
+            func forced() -> Bool { h.service.removed.count == r + 1 && h.service.added.count == a + planA.count }
+            func remember() { (r, a) = (h.service.removed.count, h.service.added.count) }
+            h.alerts.noteTrigger(force: false); h.alerts.settle()
+            check(unchanged(), "reminder scheduler: a change trigger without force leaves an equal plan alone")
+            h.alerts.noteTrigger(force: true); h.alerts.settle()
+            check(forced(), "reminder scheduler: a day or time zone trigger forces an equal plan")
+            remember()
+            h.alerts.noteTrigger(force: true); h.alerts.noteTrigger(force: false); h.alerts.settle()
+            check(forced(), "reminder scheduler: force survives a later plain trigger in the same window")
+            remember()
+            h.alerts.settle()
+            check(unchanged(), "reminder scheduler: force is consumed by one settle")
+        }
+        do {   // request mapping (pure: builds a request without the center, so it runs unbundled) and the unbundled no-op
+            let n = pn("A", hour: 7)
+            let req = SystemNotificationService.makeRequest(n)
+            check(req.identifier == n.id && req.content.title == n.title && req.content.body == n.body,
+                  "reminder request: identifier, title and body come from the plan item")
+            check(req.content.sound == .default, "reminder request: default sound")
+            let trigger = req.trigger as? UNCalendarNotificationTrigger
+            check(trigger != nil && trigger?.repeats == false && trigger?.dateComponents == n.components,
+                  "reminder request: non-repeating calendar trigger with the plan's date components")
+            u.refreshAlertStatus()
+            check(u.alertStatus == .unbundled, "reminder pipeline: refreshAlertStatus is a no-op unbundled")
+        }
     }
 }
