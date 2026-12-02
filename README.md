@@ -33,14 +33,14 @@ The **right pane** shows one day: its habits, a progress bar, and your mood.
 | Square | Meaning |
 |---|---|
 | Solid colour | Day complete. The colour is the mood you logged that day. |
-| Faint colour with a dashed orange edge | A past day with something not logged. Click it to finish the log. |
+| Faint solid colour | A past day with something not logged. It still counts. Click it to edit it. |
 | Outline that fills from the centre | Today, in progress. |
 | Grey | A future day. |
 
 ### Fix a past day
 
 Click any past square, use the **‹ ›** buttons, or press **← / →** to open that day. Then fix its logs.
-The **"N days to finish logging"** link takes you to the first open day. Your streak counts days in a row that are fully logged, so when you fix a day, your streak comes back.
+Every past day counts, even when you missed a goal. A bad day or an injury never breaks your streak. Fix a day only if you want the log to be complete.
 
 <p align="center"><img src="docs/screenshots/past-day.png" alt="Editing a past day" width="600"></p>
 
@@ -119,7 +119,7 @@ To keep your real data safe while you test, run with `TALLY_DATA_DIR=/some/folde
 ```
 Sources/Tally/
 ├── Model.swift        habits, day logs, reminders, presets
-├── Challenge.swift    the 75-day rules: today, streak, open days (pure, clock injected)
+├── Challenge.swift    the 75-day rules: today, counted days, streak (pure, clock injected)
 ├── Store.swift        app state for the views; delegates the rules to Challenge
 ├── Persistence.swift  where data lives: the interface, plus the in-memory adapter
 ├── Storage.swift      the disk adapter: local JSON + photo files

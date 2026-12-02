@@ -61,17 +61,21 @@ struct Challenge {
     func doneCount(_ day: Int) -> Int { rows(day).filter(\.done).count }
     func mood(_ day: Int) -> Int? { logs[key(day)]?.mood }
 
-    var completedDays: Int { (1...today).filter(isComplete).count }
-    /// Past days with something not logged. A miss never resets the challenge; it stays open to fix.
-    var openDays: [Int] { (1..<today).filter { !isComplete($0) } }
+    /// The one "does this day count" rule. Every past day counts, complete or not, so a missed goal never breaks the
+    /// challenge. Today counts only once it is complete. Past days stay editable.
+    func isCounted(_ day: Int) -> Bool { day < today || isComplete(day) }
+
+    var completedDays: Int { (1...today).filter(isCounted).count }
     var daysToGo: Int { Self.totalDays - today + (isComplete(today) ? 0 : 1) }
+    /// Consecutive counted days up to today (or up to yesterday while today is open). Every past day counts, so this
+    /// is that day number.
     var streak: Int {
-        var d = isComplete(today) ? today : today - 1
+        var d = isCounted(today) ? today : today - 1
         var n = 0
-        while d >= 1 && isComplete(d) { n += 1; d -= 1 }
+        while d >= 1 && isCounted(d) { n += 1; d -= 1 }
         return n
     }
-    var roughDays: Int { (1...today).filter { isComplete($0) && (mood($0) ?? 5) <= 2 }.count }
+    var roughDays: Int { (1...today).filter { isCounted($0) && (mood($0) ?? 5) <= 2 }.count }
 
     // MARK: logging
 

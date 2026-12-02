@@ -13,3 +13,4 @@ A record is never edited after it is accepted; a later record supersedes it inst
 | 0006 | Persistence seam and photo library | accepted |
 | 0007 | Reminder scheduler seam | accepted |
 | 0008 | Camera capture seam | accepted |
+| 0009 | Past days count as complete | accepted |
