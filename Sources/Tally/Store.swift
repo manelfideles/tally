@@ -125,7 +125,6 @@ final class Store: ObservableObject {
     func mood(_ day: Int) -> Int? { challenge.mood(day) }
 
     var completedDays: Int { challenge.completedDays }
-    var openDays: [Int] { challenge.openDays }
     var daysToGo: Int { challenge.daysToGo }
     var streak: Int { challenge.streak }
     var roughDays: Int { challenge.roughDays }

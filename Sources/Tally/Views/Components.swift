@@ -101,9 +101,8 @@ struct DayGrid: View {
             } else if future {
                 shape().fill(theme.muted.opacity(0.18))
             } else if n < store.today {
-                // past day with something not logged: faint mood tint + dashed orange edge = "finish me"
-                shape().fill((store.mood(n).map(theme.mood) ?? theme.muted).opacity(0.3))
-                shape().stroke(theme.flame, style: StrokeStyle(lineWidth: 1.3, dash: [2.2, 1.6]))
+                // past day with something not logged: still counted, so the same solid square, fainter
+                shape().fill((store.mood(n).map(theme.mood) ?? theme.text).opacity(0.55))
             } else {
                 // today in progress: outline + inner square that grows with the day's progress
                 shape().stroke(theme.muted.opacity(0.6), lineWidth: 1.2)

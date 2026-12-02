@@ -48,16 +48,6 @@ struct TrackerView: View {
                     Spacer()
                     Text("\(store.daysToGo) to go").font(.system(size: 12)).foregroundStyle(theme.muted)
                 }
-                if let first = store.openDays.first {
-                    Button { store.select(first) } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "pencil.circle.fill")
-                            Text(store.openDays.count == 1 ? "1 day to finish logging" : "\(store.openDays.count) days to finish logging")
-                        }
-                        .font(.system(size: 11, weight: .medium)).foregroundStyle(theme.flame)
-                    }
-                    .buttonStyle(.plain)
-                }
                 Text("\(store.roughDays) rough days, still done.").font(.system(size: 10)).foregroundStyle(theme.muted)
             }
 
@@ -123,9 +113,9 @@ struct TrackerView: View {
             .frame(height: 5)
 
             if !store.isViewingToday {
-                Label(store.isComplete(day) ? "Past day, fully logged." : "Past day. Finish the logs to count it.",
+                Label(store.isComplete(day) ? "Past day, fully logged." : "Past day, counted. You can still edit it.",
                       systemImage: store.isComplete(day) ? "checkmark.seal" : "clock.arrow.circlepath")
-                    .font(.system(size: 11)).foregroundStyle(store.isComplete(day) ? theme.muted : theme.flame)
+                    .font(.system(size: 11)).foregroundStyle(theme.muted)
             }
 
             VStack(spacing: 6) { ForEach(store.entries) { row($0) } }

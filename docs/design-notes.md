@@ -65,9 +65,9 @@ Folded into the app on 2026-11-29. Prototype variants, switcher and round-specif
 Final tweaks applied with the winner:
 
 - Day grid uses squircles (from I).
-- **No reset on a miss.** Each day has its own log. A past day with something not logged stays open
-  (faint mood tint, dashed orange edge) until you fix it. Tap a square, use ‹ ›, or press ←/→ to open any past day and edit it.
-  "N days to finish logging" jumps to the first open day. The streak counts consecutive fully logged days, so backfilling restores it.
+- **No reset on a miss.** Each day has its own log. Every past day counts, even with a missed goal (see ADR 0009).
+  A past day with something not logged is a faint solid square. Tap a square, use ‹ ›, or press ←/→ to open any past day and edit it.
+  The streak counts every past day, so a miss never breaks it. (Before TALLY-25, such a day stayed "open" with a dashed orange edge.)
 - Colours more vivid (accent, mood scale, flame), with the accent used in the same places as before.
 
 ## Persistence decisions (2026-11-29)
