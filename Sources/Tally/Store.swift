@@ -131,7 +131,7 @@ final class Store: ObservableObject {
     var roughDays: Int { challenge.roughDays }
 
     func select(_ day: Int) {
-        guard cameraHabit == nil else { return }   // the day must not change under an open camera
+        guard cameraHabit == nil, viewedPhoto == nil else { return }   // the day must not change under an open camera or photo
         selectedDay = max(1, min(today, day))
     }
 
@@ -150,7 +150,7 @@ final class Store: ObservableObject {
 
     /// Opens the camera overlay for a photo habit of the selected day.
     func openCamera(_ id: UUID) {
-        guard habits(on: selectedDay).contains(where: { $0.id == id && $0.kind == .photo }) else { return }
+        guard viewedPhoto == nil, habits(on: selectedDay).contains(where: { $0.id == id && $0.kind == .photo }) else { return }
         cameraHabit = id
     }
     func cancelCamera() { cameraHabit = nil }
@@ -162,10 +162,15 @@ final class Store: ObservableObject {
 
     /// Shows the saved photo of a habit on the selected day. Does nothing when that habit has no photo.
     func viewPhoto(_ id: UUID) {
-        guard entries(selectedDay).contains(where: { $0.id == id && $0.photo != nil }) else { return }
+        guard cameraHabit == nil, entries(selectedDay).contains(where: { $0.id == id && $0.photo != nil }) else { return }
         viewedPhoto = PhotoRef(day: selectedDay, habit: id)
     }
     func closePhoto() { viewedPhoto = nil }
+    /// Closes the view when the photo it shows is no longer there (cleared, habit removed, challenge restarted).
+    private func closePhotoIfGone() {
+        guard let v = viewedPhoto else { return }
+        if !entries(v.day).contains(where: { $0.id == v.habit && $0.photo != nil }) { viewedPhoto = nil }
+    }
 
     func setPhoto(_ id: UUID, _ image: NSImage) {
         let name = photos.add(image, dayKey: key(selectedDay), habit: id)
@@ -175,6 +180,7 @@ final class Store: ObservableObject {
     func clearPhoto(_ id: UUID) {
         if let name = logs[key(selectedDay)]?.photos[id.uuidString] { photos.remove(name) }
         edit { $0.photos[id.uuidString] = nil }
+        closePhotoIfGone()
     }
 
     private func edit(_ f: (inout DayLog) -> Void) {
@@ -218,6 +224,7 @@ final class Store: ObservableObject {
 
     /// One challenge at a time: clears all logs and photos and starts day 1 today.
     private func startNewChallenge(_ p: Preset) {
+        viewedPhoto = nil
         photos.removeAll()
         logs = [:]
         preset = p
@@ -226,7 +233,7 @@ final class Store: ObservableObject {
     }
 
     func addHabit() { customHabits.append(Habit(title: "New habit")) }
-    func removeHabit(_ id: UUID) { customHabits.removeAll { $0.id == id } }
+    func removeHabit(_ id: UUID) { customHabits.removeAll { $0.id == id }; closePhotoIfGone() }
     func addReminder() { reminders.append(Reminder(minutes: 12 * 60, label: "Reminder")) }
     func removeReminder(_ id: UUID) { reminders.removeAll { $0.id == id } }
     func shiftStart(_ days: Int) { startDate = Calendar.current.date(byAdding: .day, value: days, to: startDate)! }

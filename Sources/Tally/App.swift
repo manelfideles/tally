@@ -46,7 +46,12 @@ struct RootView: View {
             .focusEffectDisabled()
             .onKeyPress(.leftArrow) { store.select(store.selectedDay - 1); return .handled }
             .onKeyPress(.rightArrow) { store.select(store.selectedDay + 1); return .handled }
-            .onAppear { store.select(store.today) }   // the popover always opens on today
+            .onKeyPress(.escape) {
+                guard store.viewedPhoto != nil else { return .ignored }
+                store.closePhoto()
+                return .handled
+            }
+            .onAppear { store.closePhoto(); store.select(store.today) }   // the popover always opens on today
     }
 }
 
