@@ -132,8 +132,12 @@ struct PhotoButtons: View {
     var body: some View {
         if let img = entry.photo {
             HStack(spacing: 6) {
-                Image(nsImage: img).resizable().scaledToFill()
-                    .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                Button { store.viewPhoto(entry.id) } label: {
+                    Image(nsImage: img).resizable().scaledToFill()
+                        .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("View photo")
                 Button { store.clearPhoto(entry.id) } label: {
                     Image(systemName: "arrow.counterclockwise").font(.system(size: size * 0.4, weight: .bold))
                 }
@@ -155,6 +159,47 @@ struct PhotoButtons: View {
                 .foregroundStyle(theme.text)
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Photo viewer
+
+/// A saved photo, large. It fills the right pane and leaves the day grid visible.
+struct PhotoViewer: View {
+    @EnvironmentObject var store: Store
+    let ref: PhotoRef
+    var theme: Theme
+
+    var body: some View {
+        let entry = store.entries(ref.day).first { $0.id == ref.habit }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry?.habit.title ?? "Photo").font(.system(size: 15, weight: .bold)).lineLimit(1)
+                    Text("Day \(ref.day) · \(store.date(of: ref.day).dayMonth)")
+                        .font(.system(size: 11)).foregroundStyle(theme.muted)
+                }
+                Spacer()
+                Button { store.closePhoto() } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).frame(width: 24, height: 24)
+                        .background(Circle().fill(theme.card))
+                }
+                .buttonStyle(.plain)
+                .help("Close")
+            }
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.card.opacity(0.6))
+                if let img = entry?.photo {
+                    Image(nsImage: img).resizable().scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)).padding(6)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(16)
+        .background(theme.bg)
+        .contentShape(Rectangle())
+        .onTapGesture {}   // taps stop here: nothing under the viewer reacts
     }
 }
 

@@ -23,6 +23,7 @@ struct TrackerView: View {
         HStack(alignment: .top, spacing: 0) {
             left.frame(width: 190).frame(maxHeight: .infinity, alignment: .top).background(theme.pane)
             right.frame(width: 330)
+                .overlay { if let v = store.viewedPhoto { PhotoViewer(ref: v, theme: theme) } }
         }
         .fixedSize(horizontal: false, vertical: true)
     }

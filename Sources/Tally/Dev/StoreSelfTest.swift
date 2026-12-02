@@ -192,6 +192,25 @@ enum StoreSelfTest {
             lib.preload(big, named: "sample-1.jpg")
             check(lib.image(named: "sample-1.jpg") != nil && m.readPhoto("sample-1.jpg") == nil, "preload fills the cache and writes nothing")
         }
+
+        // 11. Viewing a saved photo (S1: open and close).
+        do {
+            let photoID = Habit.hard75[5].id
+            let s = Store(persistence: MemoryPersistence())
+            s.startDate = Calendar.current.date(byAdding: .day, value: -2, to: Calendar.current.startOfDay(for: .now))!
+            s.viewPhoto(photoID)
+            check(s.viewedPhoto == nil, "view photo: a habit with no photo does not open")
+            s.select(2); s.setPhoto(photoID, big)
+            s.viewPhoto(Habit.hard75[0].id)
+            check(s.viewedPhoto == nil, "view photo: a habit that is not a photo habit does not open")
+            s.viewPhoto(photoID)
+            check(s.viewedPhoto == PhotoRef(day: 2, habit: photoID), "view photo: a past day's photo opens with that day")
+            check(s.entries(2).first { $0.id == photoID }?.photo != nil, "view photo: the past day's entry has the photo")
+            s.closePhoto()
+            check(s.viewedPhoto == nil && s.selectedDay == 2, "close photo: the view closes and the day stays")
+            s.select(s.today); s.setPhoto(photoID, big); s.viewPhoto(photoID)
+            check(s.viewedPhoto == PhotoRef(day: 3, habit: photoID), "view photo: today's photo opens with today")
+        }
     }
 
     private static func sha256(_ data: Data) -> String {

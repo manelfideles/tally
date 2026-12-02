@@ -21,6 +21,12 @@ enum PendingConfirm: Equatable {
     case startOver
 }
 
+/// One saved photo: the day it belongs to and the habit it was taken for.
+struct PhotoRef: Equatable {
+    let day: Int
+    let habit: UUID
+}
+
 final class Store: ObservableObject {
     /// The app's store, saved to disk.
     static let live = Store(persistence: DiskPersistence())
@@ -47,6 +53,8 @@ final class Store: ObservableObject {
     @Published var alertStatus: AlertStatus = .unknown
     @Published var pendingConfirm: PendingConfirm? = nil
     @Published var cameraHabit: UUID? = nil
+    /// The saved photo shown large, or nil. It is drawn over the right pane.
+    @Published var viewedPhoto: PhotoRef? = nil
     @Published var celebration: (day: Int, at: Date)? = nil
     var frozenCelebration: Double? = nil   // snapshots only
 
@@ -151,6 +159,13 @@ final class Store: ObservableObject {
         setPhoto(id, image)
         cameraHabit = nil
     }
+
+    /// Shows the saved photo of a habit on the selected day. Does nothing when that habit has no photo.
+    func viewPhoto(_ id: UUID) {
+        guard entries(selectedDay).contains(where: { $0.id == id && $0.photo != nil }) else { return }
+        viewedPhoto = PhotoRef(day: selectedDay, habit: id)
+    }
+    func closePhoto() { viewedPhoto = nil }
 
     func setPhoto(_ id: UUID, _ image: NSImage) {
         let name = photos.add(image, dayKey: key(selectedDay), habit: id)
