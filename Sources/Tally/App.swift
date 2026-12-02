@@ -44,9 +44,19 @@ struct RootView: View {
         TrackerView()
             .focusable()
             .focusEffectDisabled()
-            .onKeyPress(.leftArrow) { store.select(store.selectedDay - 1); return .handled }
-            .onKeyPress(.rightArrow) { store.select(store.selectedDay + 1); return .handled }
-            .onAppear { store.select(store.today) }   // the popover always opens on today
+            .onKeyPress(.leftArrow) { step(-1); return .handled }
+            .onKeyPress(.rightArrow) { step(1); return .handled }
+            .onKeyPress(.escape) {
+                guard store.viewedPhoto != nil else { return .ignored }
+                store.closePhoto()
+                return .handled
+            }
+            .onAppear { store.closePhoto(); store.select(store.today) }   // the popover always opens on today
+    }
+
+    /// ←/→ move between photos while one is open, else between days.
+    private func step(_ delta: Int) {
+        if store.viewedPhoto != nil { store.stepPhoto(delta) } else { store.select(store.selectedDay + delta) }
     }
 }
 

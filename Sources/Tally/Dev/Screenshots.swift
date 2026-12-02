@@ -31,6 +31,9 @@ enum Screenshots {
         let camera = Store.sample(); camera.cameraHabit = Habit.hard75[5].id
         write(Mock(scheme: .light) { TrackerView() }.environmentObject(camera), "\(dir)/camera.png")
 
+        let photo = Store.sample(); photo.select(11); photo.viewPhoto(Habit.hard75[5].id)
+        write(Mock(scheme: .light) { TrackerView() }.environmentObject(photo), "\(dir)/photo.png")
+
         let confirm = Store.sample(); confirm.showSetup = true; confirm.pendingConfirm = .switchProgram(.custom)
         write(Mock(scheme: .dark) { TrackerView() }.environmentObject(confirm), "\(dir)/new-challenge.png")
     }

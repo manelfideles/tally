@@ -192,6 +192,86 @@ enum StoreSelfTest {
             lib.preload(big, named: "sample-1.jpg")
             check(lib.image(named: "sample-1.jpg") != nil && m.readPhoto("sample-1.jpg") == nil, "preload fills the cache and writes nothing")
         }
+
+        // 11. Viewing a saved photo (S1: open and close).
+        do {
+            let photoID = Habit.hard75[5].id
+            let s = Store(persistence: MemoryPersistence())
+            s.startDate = Calendar.current.date(byAdding: .day, value: -2, to: Calendar.current.startOfDay(for: .now))!
+            s.viewPhoto(photoID)
+            check(s.viewedPhoto == nil, "view photo: a habit with no photo does not open")
+            s.select(2); s.setPhoto(photoID, big)
+            s.viewPhoto(Habit.hard75[0].id)
+            check(s.viewedPhoto == nil, "view photo: a habit that is not a photo habit does not open")
+            s.viewPhoto(photoID)
+            check(s.viewedPhoto == PhotoRef(day: 2, habit: photoID), "view photo: a past day's photo opens with that day")
+            check(s.entries(2).first { $0.id == photoID }?.photo != nil, "view photo: the past day's entry has the photo")
+            s.closePhoto()
+            check(s.viewedPhoto == nil && s.selectedDay == 2, "close photo: the view closes and the day stays")
+            s.select(s.today); s.setPhoto(photoID, big); s.viewPhoto(photoID)
+            check(s.viewedPhoto == PhotoRef(day: 3, habit: photoID), "view photo: today's photo opens with today")
+        }
+
+        // 12. Viewing a photo is guarded (S2).
+        do {
+            let photoID = Habit.hard75[5].id
+            func fresh() -> Store {
+                let s = Store(persistence: MemoryPersistence())
+                s.startDate = Calendar.current.date(byAdding: .day, value: -2, to: Calendar.current.startOfDay(for: .now))!
+                s.select(2); s.setPhoto(photoID, big)
+                return s
+            }
+            let a = fresh()
+            a.openCamera(photoID); a.viewPhoto(photoID)
+            check(a.viewedPhoto == nil, "view photo: does not open while the camera is open")
+            let b = fresh()
+            b.viewPhoto(photoID); b.select(1); b.select(3)
+            check(b.selectedDay == 2 && b.viewedPhoto != nil, "view photo: the day cannot change while it is open")
+            b.openCamera(photoID)
+            check(b.cameraHabit == nil, "view photo: the camera does not open while it is open")
+            b.closePhoto(); b.select(1)
+            check(b.selectedDay == 1, "close photo: the day can change again")
+            let c = fresh()
+            c.viewPhoto(photoID); c.clearPhoto(photoID)
+            check(c.viewedPhoto == nil, "view photo: clearing the viewed photo closes the view")
+            let d = fresh()
+            d.viewPhoto(photoID); d.requestStartOver(); d.confirm()
+            check(d.viewedPhoto == nil && d.selectedDay == 1, "view photo: starting over closes the view")
+            let e = Store(persistence: MemoryPersistence())
+            e.preset = .custom
+            let custom = Habit(title: "Selfie", kind: .photo)
+            e.customHabits = [custom]
+            e.setPhoto(custom.id, big); e.viewPhoto(custom.id)
+            check(e.viewedPhoto != nil, "view photo: opens for a custom photo habit")
+            e.removeHabit(custom.id)
+            check(e.viewedPhoto == nil, "view photo: removing the habit closes the view")
+        }
+
+        // 13. Stepping between photos (S3).
+        do {
+            let photoID = Habit.hard75[5].id
+            let s = Store(persistence: MemoryPersistence())
+            s.startDate = Calendar.current.date(byAdding: .day, value: -3, to: Calendar.current.startOfDay(for: .now))!   // today is day 4
+            for d in [1, 3, 4] { s.select(d); s.setPhoto(photoID, big) }   // day 2 has no photo
+            check(s.photoTimeline.map(\.day) == [1, 3, 4], "photo timeline: the days that have a photo, oldest first")
+            s.stepPhoto(-1)
+            check(s.viewedPhoto == nil, "step photo: does nothing when no view is open")
+            s.viewPhoto(photoID)
+            s.stepPhoto(1)
+            check(s.viewedPhoto?.day == 4 && s.selectedDay == 4, "step photo: next at the last photo stays on it")
+            s.stepPhoto(-1)
+            check(s.viewedPhoto?.day == 3 && s.selectedDay == 3, "step photo: previous goes to the earlier photo and the day follows")
+            s.stepPhoto(-1)
+            check(s.viewedPhoto?.day == 1 && s.selectedDay == 1, "step photo: it skips a day with no photo")
+            s.stepPhoto(-1)
+            check(s.viewedPhoto?.day == 1 && s.selectedDay == 1, "step photo: previous at the first photo stays on it (no wrap)")
+            s.stepPhoto(1); s.stepPhoto(1)
+            check(s.viewedPhoto?.day == 4 && s.selectedDay == 4, "step photo: next moves forward again")
+            s.closePhoto()
+            check(s.viewedPhoto == nil && s.selectedDay == 4, "close photo: closing keeps the day it ended on")
+            s.select(3)
+            check(s.selectedDay == 3, "close photo: the day keys work again")
+        }
     }
 
     private static func sha256(_ data: Data) -> String {

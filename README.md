@@ -57,6 +57,14 @@ The camera turns off when you close the preview or the popover. To use a file in
 
 <p align="center"><img src="docs/screenshots/camera.png" alt="Taking the progress photo" width="600"></p>
 
+### View a saved photo
+
+Click the small photo on a day to see it large. It works on today and on past days. The photo keeps its shape and is never cropped.
+Press ←/→ (or click ‹ ›) to go to the previous or next photo, across days. The day on the left follows the photo. The arrows stop at the first and last photo.
+Press Esc or click ✕ to close the view. While it is open, the day grid and the day keys do not change the day. The view has no delete or replace. Use ↺ on the row for that.
+
+<p align="center"><img src="docs/screenshots/photo.png" alt="Viewing a saved photo" width="600"></p>
+
 ### Setup
 
 Click **Setup** to choose the program, set the start date, edit habits (in *Custom*), manage reminders, and turn on **Open at login**.

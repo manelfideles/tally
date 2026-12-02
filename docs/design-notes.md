@@ -77,3 +77,9 @@ Final tweaks applied with the winner:
 - Photos compressed: long edge ≤ 2048 px, JPEG quality 0.8.
 - No export for now.
 - Logs keyed by calendar date. Each day stores a copy of its habits, so editing or deleting a habit never changes past days.
+
+## Viewing a saved photo (2026-12-02)
+
+- Three looks were compared: a full lightbox, a centred card, and a filmstrip. **Filmstrip won.** The viewer replaces only the right pane. The day grid stays visible. A strip of 3 neighbours on each side sits under the photo. The strip is a fixed window, not a `ScrollView`, because a `ScrollView` does not draw in `ImageRenderer` stills.
+- The view is UI state only (`Store.viewedPhoto`). It never touches `data.json` or the photo files. While it is open, `select(_:)` is blocked, as it is for the camera. `stepPhoto` is the one place that changes the day on purpose.
+- The view closes when the popover hides, when Setup opens, and when its photo goes away (cleared, habit removed, start over). It is read-only: no delete or replace.
