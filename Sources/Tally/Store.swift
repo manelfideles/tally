@@ -166,6 +166,26 @@ final class Store: ObservableObject {
         viewedPhoto = PhotoRef(day: selectedDay, habit: id)
     }
     func closePhoto() { viewedPhoto = nil }
+
+    /// Every saved photo from day 1 to today, oldest first (one day's photos in habit order).
+    var photoTimeline: [PhotoRef] {
+        (1...max(1, today)).flatMap { day in
+            entries(day).filter { $0.photo != nil }.map { PhotoRef(day: day, habit: $0.id) }
+        }
+    }
+    func photo(_ ref: PhotoRef) -> NSImage? { entries(ref.day).first { $0.id == ref.habit }?.photo }
+
+    /// Moves the view to the previous (-1) or next (+1) photo, across days. It stops at the first and last photo.
+    /// The selected day follows the photo. This is the one place that changes the day while a view is open.
+    func stepPhoto(_ delta: Int) {
+        guard let v = viewedPhoto else { return }
+        let line = photoTimeline
+        guard let i = line.firstIndex(of: v) else { return }
+        let j = max(0, min(line.count - 1, i + (delta < 0 ? -1 : 1)))
+        guard j != i else { return }
+        viewedPhoto = line[j]
+        selectedDay = line[j].day
+    }
     /// Closes the view when the photo it shows is no longer there (cleared, habit removed, challenge restarted).
     private func closePhotoIfGone() {
         guard let v = viewedPhoto else { return }

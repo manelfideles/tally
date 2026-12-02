@@ -165,41 +165,78 @@ struct PhotoButtons: View {
 // MARK: - Photo viewer
 
 /// A saved photo, large. It fills the right pane and leaves the day grid visible.
+/// Under the photo: a strip of its neighbours and "N of M photos". ‹ › move between photos; ✕ closes.
 struct PhotoViewer: View {
     @EnvironmentObject var store: Store
     let ref: PhotoRef
     var theme: Theme
+    private let reach = 3   // neighbours shown on each side. No ScrollView: it does not draw in ImageRenderer stills.
 
     var body: some View {
-        let entry = store.entries(ref.day).first { $0.id == ref.habit }
+        let line = store.photoTimeline
+        let index = line.firstIndex(of: ref)
+        let title = store.entries(ref.day).first { $0.id == ref.habit }?.habit.title ?? "Photo"
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(entry?.habit.title ?? "Photo").font(.system(size: 15, weight: .bold)).lineLimit(1)
+                    Text(title).font(.system(size: 15, weight: .bold)).lineLimit(1)
                     Text("Day \(ref.day) · \(store.date(of: ref.day).dayMonth)")
                         .font(.system(size: 11)).foregroundStyle(theme.muted)
                 }
                 Spacer()
-                Button { store.closePhoto() } label: {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).frame(width: 24, height: 24)
-                        .background(Circle().fill(theme.card))
-                }
-                .buttonStyle(.plain)
-                .help("Close")
+                round("chevron.left", enabled: (index ?? 0) > 0, help: "Previous photo") { store.stepPhoto(-1) }
+                round("chevron.right", enabled: (index ?? line.count - 1) < line.count - 1, help: "Next photo") { store.stepPhoto(1) }
+                round("xmark", enabled: true, help: "Close") { store.closePhoto() }
             }
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.card.opacity(0.6))
-                if let img = entry?.photo {
+                if let img = store.photo(ref) {
                     Image(nsImage: img).resizable().scaledToFit()
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous)).padding(6)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let index {
+                strip(line, index)
+                Text("\(index + 1) of \(line.count) photo\(line.count == 1 ? "" : "s")")
+                    .font(.system(size: 11)).foregroundStyle(theme.muted)
+                    .frame(maxWidth: .infinity)
+            }
         }
         .padding(16)
         .background(theme.bg)
         .contentShape(Rectangle())
         .onTapGesture {}   // taps stop here: nothing under the viewer reacts
+    }
+
+    /// Up to 7 thumbnails around the current photo. The window slides at either end, so it stays full when it can.
+    private func strip(_ line: [PhotoRef], _ index: Int) -> some View {
+        let size = min(line.count, 2 * reach + 1)
+        let start = max(0, min(line.count - size, index - reach))
+        return HStack(spacing: 6) {
+            ForEach(Array(line[start..<start + size].enumerated()), id: \.offset) { _, r in
+                let now = r == ref
+                Group {
+                    if let img = store.photo(r) { Image(nsImage: img).resizable().scaledToFill() } else { theme.card }
+                }
+                .frame(width: 34, height: 34)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(theme.accent, lineWidth: now ? 2 : 0))
+                .opacity(now ? 1 : 0.5)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func round(_ symbol: String, enabled: Bool, help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .bold)).frame(width: 24, height: 24)
+                .background(Circle().fill(theme.card.opacity(enabled ? 1 : 0.4)))
+                .foregroundStyle(enabled ? theme.text : theme.muted.opacity(0.5))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(help)
     }
 }
 

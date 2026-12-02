@@ -246,6 +246,32 @@ enum StoreSelfTest {
             e.removeHabit(custom.id)
             check(e.viewedPhoto == nil, "view photo: removing the habit closes the view")
         }
+
+        // 13. Stepping between photos (S3).
+        do {
+            let photoID = Habit.hard75[5].id
+            let s = Store(persistence: MemoryPersistence())
+            s.startDate = Calendar.current.date(byAdding: .day, value: -3, to: Calendar.current.startOfDay(for: .now))!   // today is day 4
+            for d in [1, 3, 4] { s.select(d); s.setPhoto(photoID, big) }   // day 2 has no photo
+            check(s.photoTimeline.map(\.day) == [1, 3, 4], "photo timeline: the days that have a photo, oldest first")
+            s.stepPhoto(-1)
+            check(s.viewedPhoto == nil, "step photo: does nothing when no view is open")
+            s.viewPhoto(photoID)
+            s.stepPhoto(1)
+            check(s.viewedPhoto?.day == 4 && s.selectedDay == 4, "step photo: next at the last photo stays on it")
+            s.stepPhoto(-1)
+            check(s.viewedPhoto?.day == 3 && s.selectedDay == 3, "step photo: previous goes to the earlier photo and the day follows")
+            s.stepPhoto(-1)
+            check(s.viewedPhoto?.day == 1 && s.selectedDay == 1, "step photo: it skips a day with no photo")
+            s.stepPhoto(-1)
+            check(s.viewedPhoto?.day == 1 && s.selectedDay == 1, "step photo: previous at the first photo stays on it (no wrap)")
+            s.stepPhoto(1); s.stepPhoto(1)
+            check(s.viewedPhoto?.day == 4 && s.selectedDay == 4, "step photo: next moves forward again")
+            s.closePhoto()
+            check(s.viewedPhoto == nil && s.selectedDay == 4, "close photo: closing keeps the day it ended on")
+            s.select(3)
+            check(s.selectedDay == 3, "close photo: the day keys work again")
+        }
     }
 
     private static func sha256(_ data: Data) -> String {
