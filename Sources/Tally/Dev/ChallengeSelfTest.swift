@@ -1,4 +1,4 @@
-// DEV TOOL — selftest checks for the Challenge module: day math, completion, streak, open days, rough days, with a fixed clock.
+// DEV TOOL — selftest checks for the Challenge module: day math, completion, counted days, streak, rough days, with a fixed clock.
 import Combine
 import Foundation
 
@@ -104,17 +104,13 @@ enum ChallengeSelfTest {
         // MARK: aggregates (scenario "ten")
 
         let t = ten()
-        check(t.streak == 2, "streak: today open counts back from yesterday (days 9 and 8 give 2)")
+        check(t.streak == 9, "streak: today open counts back from yesterday (every past day counts, so 9 on day 10)")
         var t21 = ten()
         finish(&t21, 10)
-        check(t21.streak == 3, "streak: finishing today adds it, and the open day 7 ends it (3)")
+        check(t21.streak == 10, "streak: finishing today adds it (10), and the half-logged days 4 and 7 do not end it")
         var t22 = ten()
         t22.logs[t22.key(9)] = nil
-        check(t22.streak == 0, "streak: 0 when yesterday and today are both open")
-        var t23 = ten()
-        finish(&t23, 7)
-        finish(&t23, 10)
-        check(t23.streak == 6, "streak: backfilling day 7 restores it (6, stops at open day 4)")
+        check(t22.streak == 9, "streak: a past day with no log at all still counts (9)")
         var d1 = make(day: 1)
         let d1Open = d1.streak
         finish(&d1, 1)
@@ -122,22 +118,32 @@ enum ChallengeSelfTest {
         var all = make(day: 75)
         for d in 1...75 { finish(&all, d) }
         check(all.streak == 75, "streak: all 75 days done on day 75 gives 75")
+        check(make(day: 75).streak == 74, "streak: day 75 open is 74")
 
-        check(t.openDays == [4, 7], "openDays: lists the past days not complete, in order ([4, 7])")
-        check(!t.openDays.contains(10) && !t.isComplete(10), "openDays: never lists today, even when today is open")
-        check(make(day: 1).openDays.isEmpty, "openDays: empty on day 1")
-        var t29 = ten()
-        finish(&t29, 7)
-        check(t29.openDays == [4], "openDays: a backfilled day leaves the list")
+        check(t.isCounted(4) && t.isCounted(7) && !t.isComplete(4) && !t.isComplete(7),
+              "isCounted: a past day that is not complete still counts (days 4 and 7)")
+        check(t.isCounted(9) && !t.isCounted(10) && !t.isComplete(10), "isCounted: today counts only when it is complete")
+        var c33 = ten()
+        finish(&c33, 10)
+        check(c33.isCounted(10), "isCounted: a complete today counts")
+        check(!make(day: 1).isCounted(1), "isCounted: day 1 open does not count")
+        var c34 = ten()
+        c34.logs[c34.key(9)] = nil
+        check(c34.isCounted(9) && !c34.isComplete(9), "isCounted: a past day with no log at all counts")
+        var c35 = ten()
+        let before35 = (c35.isCounted(4), c35.completedDays)
+        c35.toggle(hCheck.id, on: 4)
+        c35.setMood(1, on: 4)
+        check(before35 == (true, 9) && c35.isCounted(4) && c35.completedDays == 9, "isCounted: editing a past day does not change whether it counts")
 
         var t30 = ten()
         let before30 = t30.completedDays
         finish(&t30, 10)
-        check(before30 == 7 && t30.completedDays == 8, "completedDays: counts complete days up to today (7, then 8 when today is done)")
+        check(before30 == 9 && t30.completedDays == 10, "completedDays: counts every past day, and today once done (9, then 10)")
         var t31 = ten()
         finish(&t31, 11)
         finish(&t31, 12)
-        check(t31.completedDays == 7, "completedDays: ignores logs on days after today")
+        check(t31.completedDays == 9, "completedDays: ignores logs on days after today")
 
         var t32 = ten()
         check(t32.daysToGo == 66, "daysToGo: today open counts today (66 on day 10)")
@@ -151,10 +157,13 @@ enum ChallengeSelfTest {
 
         var r36 = ten()
         setMood(&r36, 1, 1); setMood(&r36, 2, 2); setMood(&r36, 3, 4)
-        check(r36.roughDays == 2, "roughDays: counts complete days with mood 2 or lower")
+        check(r36.roughDays == 2, "roughDays: counts counted days with mood 2 or lower")
         var r37 = r36
-        setMood(&r37, 4, 1)   // day 4 is open
-        check(!r37.isComplete(4) && r37.roughDays == 2, "roughDays: an open day with a low mood does not count")
+        setMood(&r37, 4, 1)   // day 4 is past and half logged
+        check(!r37.isComplete(4) && r37.roughDays == 3, "roughDays: a past day with a missed goal and a low mood counts")
+        var r39 = ten()
+        setMood(&r39, 10, 1)   // today is open
+        check(r39.roughDays == 0, "roughDays: an open today with a low mood does not count")
         var r38 = ten()
         setMood(&r38, 1, 2); setMood(&r38, 2, 3)
         check(r38.roughDays == 1, "roughDays: mood 2 counts, mood 3 does not")
@@ -188,7 +197,7 @@ enum ChallengeSelfTest {
         finish(&s46, 10)
         let streakBefore = s46.streak
         s46.customHabits.removeAll { $0.id == hCount.id }
-        check(streakBefore == 3 && s46.streak == streakBefore, "deleted habit: the streak over past days does not change")
+        check(streakBefore == 10 && s46.streak == streakBefore, "deleted habit: the streak over past days does not change")
 
         // MARK: log edits (scenario "ten")
 
@@ -243,7 +252,7 @@ enum ChallengeSelfTest {
         e68.toggle(hCheck.id, on: 7)
         e68.adjust(hCount.id, 100, on: 7)
         let fill = e68.edit(day: 7) { $0.photos[id(hPhoto)] = "p7.jpg" }
-        check(fill == .completedDay && e68.openDays == [4] && e68.streak == 5, "backfill: logging the missing habits of day 7 restores the streak")
+        check(fill == .completedDay && e68.isComplete(7) && e68.isCounted(7) && e68.streak == 9, "backfill: finishing day 7 completes it and the streak stays 9")
 
         // MARK: recordTodayHabits
 
@@ -300,11 +309,10 @@ enum ChallengeSelfTest {
 
         let s = Store.sample()
         check(s.today == 23, "store: sample() today is day 23")
-        check(s.openDays == [9, 17], "store: sample() openDays are [9, 17]")
-        check(s.completedDays == 20, "store: sample() completedDays is 20")
+        check(s.completedDays == 22, "store: sample() completedDays is 22 (every past day counts, today is open)")
         check(s.daysToGo == 53, "store: sample() daysToGo is 53")
-        check(s.streak == 5, "store: sample() streak is 5 (days 18 to 22, day 17 is open)")
-        check(s.roughDays == 6, "store: sample() roughDays is 6 (days 5, 6, 7, 12, 13, 22; day 17 is open)")
+        check(s.streak == 22, "store: sample() streak is 22 (days 1 to 22 all count)")
+        check(s.roughDays == 7, "store: sample() roughDays is 7 (days 5, 6, 7, 12, 13, 17, 22; day 17 is a missed goal)")
         check((1...s.today).allSatisfy { d in s.isComplete(d) == (!s.entries(d).isEmpty && s.entries(d).allSatisfy(\.isDone)) },
               "store: entries and isComplete agree on every day of sample()")
         check((1...s.today).allSatisfy { d in

@@ -8,9 +8,9 @@ Words the code and the docs use. Architecture words (module, interface, seam, ad
 - **Preset** — the program: *75 Hard* (fixed habits) or *Custom* (editable habits).
 - **Day log** — everything logged on one calendar day, plus a copy of the habits that applied that day. Editing or deleting a habit later never changes a past day.
 - **Complete day** — every habit of that day is done. A counter is done at its goal; a photo habit is done when it has a photo.
-- **Open day** — a past day that is not complete. A miss never resets the challenge. The day stays open to fix.
-- **Streak** — the number of consecutive complete days up to today (or up to yesterday while today is still open).
-- **Rough day** — a complete day with a mood of 2 or lower. "Rough days, still done."
+- **Counted day** — a day that counts toward "days down" and the streak. Every past day counts, complete or not, so a missed goal never breaks the streak. Today counts only once it is complete. A past day stays open to edit.
+- **Streak** — the number of consecutive counted days up to today (or up to yesterday while today is still open).
+- **Rough day** — a counted day with a mood of 2 or lower. "Rough days, still done."
 - **Reminder** — a time of day and a label. The **reminder plan** is the list of alerts for today and the next six days.
 - **Progress photo** — the photo habit's log: a JPEG file, long edge at most 2048 px.
 - **Camera timer** — Off, 3, 5 or 10 seconds before the camera takes the photo. Default 3 s.
